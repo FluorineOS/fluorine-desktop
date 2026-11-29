@@ -1,0 +1,17 @@
+-- FluorineOS user overrides.
+--
+-- This file is yours. hyprland.lua loads it after every distro default, so
+-- anything here wins without editing the shipped file. A package upgrade
+-- refreshes the defaults in /etc/skel, never this file. `flr-config defaults`
+-- shows when the packaged copy of another file has moved on.
+--
+-- Keep only the settings you want to change. Examples:
+--
+--   hl.bind("SUPER + B", hl.dsp.exec_cmd("firefox"))
+--   hl.monitor({ output = "HDMI-A-1", mode = "2560x1440@144", position = "auto", scale = 1 })
+--   hl.window_rule({ match = { class = "^(Spotify)$" }, workspace = "5 silent" })
+--   hl.on("hyprland.start", function() hl.exec_cmd("my-status-script") end)
+--
+-- Rebind an existing combination by binding it again; the later bind wins.
+-- Errors are printed in the session log, and `hyprctl configerrors` reports
+-- them without restarting anything. See docs/CUSTOMIZATION.md.

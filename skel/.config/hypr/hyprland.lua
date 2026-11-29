@@ -146,6 +146,12 @@ hl.env("XCURSOR_THEME", "Adwaita")
 hl.env("XCURSOR_SIZE", "24")
 hl.env("HYPRCURSOR_SIZE", "24")
 
+-- Personal scripts belong in ~/.local/bin. Putting it first on PATH lets a
+-- keybind or autostart entry call one by name, the same way the flr-* tools
+-- are called, without a wrapper in /usr/local/bin.
+local home_dir = os.getenv("HOME") or ""
+hl.env("PATH", home_dir .. "/.local/bin:" .. (os.getenv("PATH") or "/usr/local/bin:/usr/bin:/bin"))
+
 ---------------
 ---- MONITORS --
 ---------------
@@ -317,6 +323,12 @@ hl.window_rule({
 -- Hyprland 0.55 replaces the hyprlang exec-once directive with the
 -- hyprland.start event.
 hl.on("hyprland.start", function()
+    -- Reapply the geometry, the system keyboard layout, and the idle timeout
+    -- saved in ~/.config/fluorine/config.lua before the rest of the shell
+    -- starts. hypridle is started after this so it reads the timeout this
+    -- writes, instead of loading the shipped one and being restarted a moment
+    -- later.
+    hl.exec_cmd("flr-config apply")
     hl.exec_cmd("waybar")
     hl.exec_cmd("swaync")
     hl.exec_cmd("lxpolkit")
@@ -325,9 +337,6 @@ hl.on("hyprland.start", function()
     -- first login so the Thunar sidebar and file dialogs have real targets.
     -- The command is idempotent and does nothing once the folders exist.
     hl.exec_cmd("xdg-user-dirs-update")
-    -- Reapply the geometry and idle timeout saved in
-    -- ~/.config/fluorine/config.lua before the rest of the shell starts.
-    hl.exec_cmd("flr-config apply")
     -- Apply the saved wallpaper, falling back to the shipped 4K wordmark
     -- wallpaper, so the desktop matches the lock screen from the first frame.
     hl.exec_cmd("flr-wall restore")
@@ -365,7 +374,7 @@ hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ action = "toggle" }))
 hl.bind(mainMod .. " + L", hl.dsp.exec_cmd("hyprlock"))
 
 -- Clipboard history: pick a stored entry, decode it, and put it back on the
--- clipboard so SUPER + V pastes it.
+-- clipboard so CTRL + V pastes it. SUPER + V is the floating toggle above.
 hl.bind(mainMod .. " + C", hl.dsp.exec_cmd(
     "sh -c 'cliphist list | fuzzel --dmenu --lines 12 --width 48 --prompt=\"Clip > \" | cliphist decode | wl-copy'"))
 
@@ -467,3 +476,23 @@ hl.bind(mainMod .. " + N", hl.dsp.exec_cmd("swaync-client --toggle-panel"))
 -- Print captures the whole screen; SUPER + SHIFT + S keeps the region
 -- selector, so both workflows stay one keypress away.
 hl.bind("Print", hl.dsp.exec_cmd("flr-shot --full"))
+
+------------------------------
+---- USER OVERRIDES ----------
+------------------------------
+
+-- Everything above is the distro default. local.lua is loaded last so a
+-- personal keybind, window rule, monitor layout, or autostart command wins
+-- without editing a file the package also ships. It is created empty for new
+-- users; an existing session without it keeps working because a missing file
+-- is not an error.
+local user_config_dir = os.getenv("XDG_CONFIG_HOME") or ((os.getenv("HOME") or "") .. "/.config")
+local user_overrides = user_config_dir .. "/hypr/local.lua"
+local override_handle = io.open(user_overrides, "r")
+if override_handle then
+    override_handle:close()
+    local loaded, message = pcall(dofile, user_overrides)
+    if not loaded then
+        print("fluorine: " .. user_overrides .. ": " .. tostring(message))
+    end
+end
