@@ -15,6 +15,7 @@
 | Path | Description |
 | --- | --- |
 | `/etc/skel/.config/hypr/hyprland.lua` | Native Hyprland 0.55 Lua configuration |
+| `/etc/skel/.config/hypr/local.lua` | Commented user override template, loaded after the shipped configuration |
 | `/etc/skel/.config/hypr/hypridle.conf` | Idle policy: dim at 5 min, lock at 10 min, battery suspend at 20 min |
 | `/etc/skel/.config/hypr/hyprlock.conf` | Lock screen with OLED burn-in protection |
 | `/etc/skel/.config/hypr/.luarc.json` | Lua language server settings |
@@ -30,8 +31,8 @@
 | `/usr/bin/flr-settings` | Native GTK4 and libadwaita settings panel |
 | `/usr/bin/flr-store` | Curated application hub with GTK4 and libadwaita interface |
 | `/usr/bin/flr-sync` | Declarative dotfile and state manager with GTK4 companion interface |
-| `/usr/bin/flr-config` | Apply the geometry and idle state in `~/.config/fluorine/config.lua` |
-| `/etc/skel/.config/fluorine/config.lua` | Editable gaps, border width, and idle lock timeout |
+| `/usr/bin/flr-config` | Apply the geometry, input, and idle state; compare user files with the packaged defaults |
+| `/etc/skel/.config/fluorine/config.lua` | Editable gaps, border width, input, and idle lock timeout |
 | `/usr/share/applications/fluorine-settings.desktop` | Desktop entry with the flr-settings icon |
 | `/usr/share/applications/flr-store.desktop` | Desktop entry for the application hub |
 | `/usr/share/applications/flr-sync.desktop` | Desktop entry for the dotfile and state manager |
@@ -134,8 +135,10 @@ inline status pill and toasts. The hub opens with `SUPER + S` and from the `Appl
 Hub` row in the `flr-ctl` Fuzzel menu.
 
 `flr-sync` is the declarative dotfile and state manager. It exports
-`~/.config/fluorine`, `~/.config/hypr`, `~/.config/waybar`, `.bashrc`, and
-`.bash_aliases` into versioned gzip archives under
+`~/.config/fluorine`, `~/.config/hypr`, `~/.config/waybar`, `~/.config/kitty`,
+`~/.config/fuzzel`, `~/.config/swaync`, `~/.config/kanshi`,
+`~/.config/mimeapps.list`, `.bashrc`, and `.bash_aliases` into versioned gzip archives
+under
 `$XDG_STATE_HOME/fluorine/sync/snapshots`, mirrors the same files into a local Git
 repository, and can push that repository to a remote configured with `flr-sync remote
 set URL` and `flr-sync backup --push`. `flr-sync status` compares the live files with a
@@ -164,7 +167,7 @@ replaces the system subvolume without touching `/home` or the snapshot store.
 batch, and reports the active profile as `WORK`, `FOCUS`, or `PRESENT` in the Waybar
 badge. `work` restores the session defaults with gaps at 4 and 6, a two-pixel border,
 full opacity, notifications on, and the idle daemon running. `focus` removes gaps, drops
-the border to one pixel, dims inactive windows to 0.85, hides Waybar, and enables do not
+the border to one pixel, keeps full opacity, hides Waybar, and enables do not
 disturb. `present` widens the outer gaps to 14, holds full contrast, keeps notifications
 quiet, stops `hypridle` so the screen never locks, and nudges `kanshi` to reapply output
 profiles. The profile is remembered in `~/.local/state/fluorine/mode`, so the badge is
@@ -188,21 +191,27 @@ scripted use. When `fluorine-artwork` is absent the switcher falls back to `sway
 '#000000'`.
 
 `flr-settings` is the graphical counterpart to these commands: a native GTK4 and
-libadwaita window with a navigation sidebar and six sections. Appearance holds the
+libadwaita window with a navigation sidebar and ten sections. Appearance holds the
 wallpaper grid, the display shader, and the window geometry; Workstation switches the
-profile, the idle lock timeout, and the first-login cheat sheet; Displays reads `hyprctl
-monitors` and applies a scale; Network and Bluetooth report live state and launch
-`nmtui`, `bluetui`, or `blueman-manager` in floating windows; Audio drives the default
-sink and source through `wpctl`; System and Snapshots shows the OS and hardware summary
+profile, the idle lock timeout, and the first-login cheat sheet; Input controls pointer
+speed, touchpad tap and scrolling, and the keyboard repeat rate through `flr-config`;
+Accessibility opens Orca, toggles reduced motion, and shows the keybinding cheatsheet;
+Displays reads `hyprctl monitors` and applies a scale from 1.0 to 2.0; Network and
+Bluetooth report live state and launch `nmtui`, `bluetui`, or `blueman-manager` in
+floating windows; Audio drives the default sink and source through `wpctl`; Notifications
+toggles Do Not Disturb through `swaync-client`; Power sets the `power-profiles-daemon`
+profile and reports battery state; System and Snapshots shows the OS and hardware summary
 with the snapshot list. The sidebar uses the symbolic icon variants, so each glyph
 follows the resting, hover, and selected row color. Nothing is reimplemented: every
 control calls the same `flr-*` command the keyboard workflow uses. `SUPER + comma` opens
-the panel, it is the first entry in `flr-ctl`, and Hyprland floats it at 880x600 in the
-centre of the screen.
+the panel, it is the Settings entry in `flr-ctl`, and Hyprland floats it at 880x600 in
+the centre of the screen.
 
 `flr-config` owns `~/.config/fluorine/config.lua`, a short key = value file holding
-`gaps_in`, `gaps_out`, `border_size`, and `idle_lock`. `flr-config apply` pushes the
-gaps and border width to Hyprland and rewrites the hyprlock listener timeout in
+`gaps_in`, `gaps_out`, `border_size`, `idle_lock`, `tap_to_click`, `natural_scroll`,
+`disable_while_typing`, `pointer_speed`, `repeat_rate`, `repeat_delay`, and
+`reduce_motion`. `flr-config apply` pushes the geometry and input settings to Hyprland
+and rewrites the hyprlock listener timeout in
 `~/.config/hypr/hypridle.conf`, restarting `hypridle` when the value changed. A timeout
 of 0 clears that listener's `on-timeout`, which is how hypridle disables it. The
 Hyprland start hook applies the file at login, so window geometry and the idle timeout
@@ -241,7 +250,7 @@ present, which is the normal case in a virtual machine.
 | Field | Value |
 | --- | --- |
 | Name | `fluorine-desktop` |
-| Version | `0.15.1` |
+| Version | `0.17.0` |
 | Architecture | `all` |
 
 Runtime dependencies are declared by the package: `hyprland`, `hypridle`, `hyprlock`,
@@ -288,7 +297,7 @@ Requires `dpkg-dev` and `debhelper` on Debian 13 `amd64`.
 git clone https://github.com/FluorineOS/fluorine-desktop.git
 cd fluorine-desktop
 dpkg-buildpackage -us -uc -b
-dpkg-deb -c ../fluorine-desktop_0.15.1_all.deb
+dpkg-deb -c ../fluorine-desktop_0.17.0_all.deb
 ```
 
 The built `.deb` is written to the parent directory.
