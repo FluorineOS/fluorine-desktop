@@ -1,18 +1,58 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# flr-doctor: a read-only health report.
+#
+# Every check reads files, asks a tool for its state, or queries the package
+# database. Nothing here writes configuration, installs, deletes, mounts,
+# restarts a unit, or changes a permission. The only file it ever creates is the
+# report from --export, and it refuses to overwrite an existing file.
+#
+# Privacy: the terminal report is exact. The exported copy passes through
+# redact_stream, which removes the home path, the account name, the hostname,
+# e-mail-shaped strings, IPv4 addresses, MAC addresses, UUIDs, and the Hyprland
+# instance signature. Nothing is uploaded by this program.
+
 readonly program="flr-doctor"
 readonly version="0.0.1"
 readonly rule="--------------------------------------------------------------------------"
 readonly apt_repo_url="https://fluorineos.github.io/apt-repo"
+
+# Commands the desktop calls. A missing one is a missing dependency, not a
+# cosmetic problem, so it is reported as a warning with the package that owns it
+# left to the reader rather than guessed here.
+readonly -a required_commands=(
+    hyprctl
+    waybar
+    fuzzel
+    kitty
+    thunar
+    grim
+    slurp
+    wl-copy
+    brightnessctl
+    playerctl
+    nmcli
+    bluetoothctl
+    wpctl
+    hypridle
+    hyprlock
+)
 
 ok_count=0
 warn_count=0
 info_count=0
 
 usage() {
-    printf 'Usage: %s\n\n' "${program}"
-    printf 'Print a fast FluorineOS hardware, session, and service health report.\n'
+    printf 'Usage: %s [--offline] [--export [PATH]]\n\n' "${program}"
+    printf 'Print a fast FluorineOS hardware, session, and service health report.\n\n'
+    printf 'Options:\n'
+    printf '  --offline        Skip the outbound APT repository reachability check.\n'
+    printf '  --export [PATH]  Also write a redacted copy to PATH. The default is\n'
+    printf "                   \$XDG_STATE_HOME/fluorineos/diagnostics/flr-doctor-<UTC>.txt.\n"
+    printf '                   An existing file is never overwritten. Nothing is uploaded.\n'
+    printf '  -h, --help       Show this help.\n\n'
+    printf 'The terminal report is exact; only the exported copy is redacted.\n'
 }
 
 section() {
@@ -33,410 +73,718 @@ tagged() {
     printf '  [%-4s] %-28s %s\n' "${tag}" "${label}" "${value}"
 }
 
-case "${1:-}" in
-    "")
-        ;;
-    -h | --help)
-        usage
-        exit 0
-        ;;
-    *)
-        usage >&2
-        exit 2
-        ;;
-esac
+have() {
+    command -v "$1" >/dev/null 2>&1
+}
 
-printf 'FluorineOS diagnostics %s\n' "${version}"
+# Process presence is a cheap fallback for a session that has no systemd user
+# manager registered, which is common in nested or containerised sessions.
+running() {
+    have pgrep && pgrep -x "$1" >/dev/null 2>&1
+}
 
-section "OS and boot"
+# Redact a report on its way to disk. Limiting the replacements to shapes that
+# identify a person or a machine keeps the rest of the report useful: a unit
+# name, a driver name, and a version are what a maintainer needs.
+redact_stream() {
+    awk \
+        -v user="${USER:-}" \
+        -v home="${HOME:-}" \
+        -v host="${HOSTNAME:-$(uname -n 2>/dev/null || true)}" \
+        -v instance="${HYPRLAND_INSTANCE_SIGNATURE:-}" '
+function escape_regex(text,   out, i, ch) {
+    out = ""
+    for (i = 1; i <= length(text); i++) {
+        ch = substr(text, i, 1)
+        if (index("\\^$.[]|()*+?{}", ch) > 0) {
+            out = out "\\" ch
+        } else {
+            out = out ch
+        }
+    }
+    return out
+}
+function scrub(line, value, marker) {
+    if (value == "" || length(value) < 3) {
+        return line
+    }
+    gsub(escape_regex(value), marker, line)
+    return line
+}
+{
+    line = $0
 
-pretty_name="unknown"
-if [[ -r /etc/os-release ]]; then
-    # shellcheck disable=SC1091
-    source /etc/os-release
-    pretty_name="${PRETTY_NAME:-unknown}"
-fi
-tagged OK "Distribution" "${pretty_name}"
-tagged OK "Kernel" "$(uname -r 2>/dev/null || printf 'unknown')"
+    # A generic account name must not be scrubbed by bare name, or every
+    # sentence containing "user" and every "root is btrfs" line would be
+    # mangled. The /home path rule still covers those accounts.
+    if (user ~ /^(root|user|live|admin|test|ubuntu|nobody|vagrant)$/) {
+        user = ""
+    }
+    if (host == "localhost" || host == "localhost.localdomain") {
+        host = ""
+    }
 
-if [[ -d /sys/firmware/efi ]]; then
-    tagged OK "Firmware" "UEFI (/sys/firmware/efi present)"
-else
-    tagged WARN "Firmware" "Legacy BIOS (/sys/firmware/efi absent)"
-fi
+    line = scrub(line, home, "<home>")
+    line = scrub(line, user, "<user>")
+    line = scrub(line, host, "<host>")
+    line = scrub(line, instance, "<session>")
 
-section "Graphics and session"
+    gsub(/\/home\/[^\/[:space:]]+/, "/home/<user>", line)
+    gsub(/[[:alnum:]._%+-]+@[[:alnum:].-]+/, "<user>@<host>", line)
+    gsub(/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/, "<ip>", line)
+    gsub(/[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]/, "<mac>", line)
+    gsub(/[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]-[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]/, "<uuid>", line)
+    print line
+}'
+}
 
-session_type="${XDG_SESSION_TYPE:-unset}"
-if [[ "${session_type}" == "wayland" ]]; then
-    tagged OK "XDG_SESSION_TYPE" "${session_type}"
-else
-    tagged WARN "XDG_SESSION_TYPE" "${session_type}"
-fi
+failed_units() {
+    local scope="$1"
+    local label="$2"
+    local output=""
+    local count=0
+    local names=""
 
-if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
-    tagged OK "HYPRLAND_INSTANCE_SIGNATURE" "${HYPRLAND_INSTANCE_SIGNATURE}"
-else
-    tagged WARN "HYPRLAND_INSTANCE_SIGNATURE" "unset"
-fi
+    if [[ "${scope}" == "user" ]]; then
+        if ! output="$(systemctl --user --failed --no-legend --plain 2>/dev/null)"; then
+            tagged INFO "${label}" "not readable (no user manager or no permission)"
+            return 0
+        fi
+    else
+        if ! output="$(systemctl --failed --no-legend --plain 2>/dev/null)"; then
+            tagged INFO "${label}" "not readable without privileges"
+            return 0
+        fi
+    fi
 
-gpu_drivers=()
-for driver_link in /sys/class/drm/card[0-9]*/device/driver; do
-    [[ -e "${driver_link}" ]] || continue
-    driver="$(basename "$(readlink -f "${driver_link}")")"
-    duplicate=0
-    for known in ${gpu_drivers[@]+"${gpu_drivers[@]}"}; do
-        if [[ "${known}" == "${driver}" ]]; then
-            duplicate=1
-            break
+    count="$(printf '%s\n' "${output}" | awk 'NF { n++ } END { print n + 0 }')"
+    if ((count == 0)); then
+        tagged OK "${label}" "none"
+        return 0
+    fi
+
+    names="$(printf '%s\n' "${output}" |
+        awk 'NF && n < 3 { printf "%s%s", (n ? " " : ""), $1; n++ }')"
+    tagged WARN "${label}" "${count} failed (${names})"
+    if [[ "${scope}" == "user" ]]; then
+        printf '         %s\n' "diagnose: journalctl --user -b -u <unit>"
+    else
+        printf '         %s\n' "diagnose: journalctl -b -u <unit> (root-readable)"
+    fi
+}
+
+build_report() {
+    printf 'FluorineOS diagnostics %s\n' "${version}"
+
+    section "OS and boot"
+
+    pretty_name="unknown"
+    if [[ -r /etc/os-release ]]; then
+        # shellcheck disable=SC1091
+        source /etc/os-release
+        pretty_name="${PRETTY_NAME:-unknown}"
+    fi
+    tagged OK "Distribution" "${pretty_name}"
+    tagged INFO "Debian base" "${VERSION_CODENAME:-unknown}"
+    tagged INFO "Architecture" "$(dpkg --print-architecture 2>/dev/null || uname -m 2>/dev/null || printf 'unknown')"
+    tagged OK "Kernel" "$(uname -r 2>/dev/null || printf 'unknown')"
+    tagged INFO "Hostname" "$(uname -n 2>/dev/null || printf 'unknown')"
+
+    if [[ -d /sys/firmware/efi ]]; then
+        tagged OK "Firmware" "UEFI (/sys/firmware/efi present)"
+    else
+        tagged WARN "Firmware" "Legacy BIOS (/sys/firmware/efi absent)"
+    fi
+
+    section "Desktop components"
+
+    if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+        tagged OK "Session signature" "set"
+        if have hyprctl; then
+            hypr_version="$(hyprctl version 2>/dev/null | awk 'NR == 1 { print; exit }' || true)"
+            if [[ -n "${hypr_version}" ]]; then
+                tagged OK "hyprctl version" "${hypr_version}"
+            else
+                tagged WARN "hyprctl version" "no response"
+            fi
+        else
+            tagged WARN "hyprctl version" "hyprctl not installed"
+        fi
+    else
+        tagged WARN "Session signature" "unset (not inside a Hyprland session)"
+    fi
+
+    if running Hyprland; then
+        tagged OK "Hyprland process" "running"
+    else
+        tagged WARN "Hyprland process" "not running"
+    fi
+
+    for component in waybar hypridle swaync; do
+        if running "${component}"; then
+            tagged OK "${component}" "running"
+        elif have "${component}"; then
+            tagged WARN "${component}" "installed but not running"
+        else
+            tagged WARN "${component}" "not installed"
         fi
     done
-    if ((duplicate == 0)); then
-        gpu_drivers+=("${driver}")
+
+    if have hyprctl && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+        config_errors="$(hyprctl configerrors 2>/dev/null || true)"
+        if [[ -z "${config_errors}" ]]; then
+            tagged INFO "Hyprland config" "no error output"
+        elif printf '%s\n' "${config_errors}" | grep -qi 'no errors'; then
+            tagged OK "Hyprland config" "loads without errors"
+        else
+            error_count="$(printf '%s\n' "${config_errors}" | awk 'NF { n++ } END { print n + 0 }')"
+            first_error="$(printf '%s\n' "${config_errors}" | awk 'NF { print substr($0, 1, 120); exit }')"
+            tagged WARN "Hyprland config" "${error_count} line(s); ${first_error}"
+        fi
     fi
-done
 
-if ((${#gpu_drivers[@]} > 0)); then
-    tagged OK "DRM GPU driver" "${gpu_drivers[*]}"
-else
-    tagged WARN "DRM GPU driver" "no /sys/class/drm card device"
-fi
+    section "Configuration files"
 
-render_nodes=0
-for node in /dev/dri/renderD*; do
-    [[ -e "${node}" ]] || continue
-    render_nodes=$((render_nodes + 1))
-done
+    config_home="${XDG_CONFIG_HOME:-${HOME:-}/.config}"
+    config_files=(
+        "hypr/hyprland.lua"
+        "hypr/hypridle.conf"
+        "hypr/hyprlock.conf"
+        "waybar/config.jsonc"
+        "waybar/style.css"
+    )
+    missing_configs=""
+    for relative in "${config_files[@]}"; do
+        if [[ -r "${config_home}/${relative}" ]]; then
+            continue
+        fi
+        missing_configs="${missing_configs} ${relative}"
+    done
 
-software_render=0
-if ((render_nodes == 0)); then
-    software_render=1
-fi
-if [[ "${LIBGL_ALWAYS_SOFTWARE:-0}" == "1" ]]; then
-    software_render=1
-fi
-if [[ -n "${WLR_RENDERER_ALLOW_SOFTWARE:-}" ]]; then
-    software_render=1
-fi
-for driver in ${gpu_drivers[@]+"${gpu_drivers[@]}"}; do
-    case "${driver}" in
-        simpledrm | vgem | swrast | vkms)
-            software_render=1
+    if [[ -z "${missing_configs}" ]]; then
+        tagged OK "User configuration" "all ${#config_files[@]} files readable"
+    else
+        tagged WARN "User configuration" "missing:${missing_configs}"
+        printf '         %s\n' "restore: copy /etc/skel/.config/<file> and log in again"
+    fi
+
+    section "Graphics and session"
+
+    session_type="${XDG_SESSION_TYPE:-unset}"
+    if [[ "${session_type}" == "wayland" ]]; then
+        tagged OK "XDG_SESSION_TYPE" "${session_type}"
+    else
+        tagged WARN "XDG_SESSION_TYPE" "${session_type}"
+    fi
+
+    gpu_drivers=()
+    for driver_link in /sys/class/drm/card[0-9]*/device/driver; do
+        [[ -e "${driver_link}" ]] || continue
+        driver="$(basename "$(readlink -f "${driver_link}")")"
+        duplicate=0
+        for known in ${gpu_drivers[@]+"${gpu_drivers[@]}"}; do
+            if [[ "${known}" == "${driver}" ]]; then
+                duplicate=1
+                break
+            fi
+        done
+        if ((duplicate == 0)); then
+            gpu_drivers+=("${driver}")
+        fi
+    done
+
+    if ((${#gpu_drivers[@]} > 0)); then
+        tagged OK "DRM GPU driver" "${gpu_drivers[*]}"
+    else
+        tagged WARN "DRM GPU driver" "no /sys/class/drm card device"
+    fi
+
+    render_nodes=0
+    for node in /dev/dri/renderD*; do
+        [[ -e "${node}" ]] || continue
+        render_nodes=$((render_nodes + 1))
+    done
+
+    software_render=0
+    if ((render_nodes == 0)); then
+        software_render=1
+    fi
+    if [[ "${LIBGL_ALWAYS_SOFTWARE:-0}" == "1" ]]; then
+        software_render=1
+    fi
+    if [[ -n "${WLR_RENDERER_ALLOW_SOFTWARE:-}" ]]; then
+        software_render=1
+    fi
+    for driver in ${gpu_drivers[@]+"${gpu_drivers[@]}"}; do
+        case "${driver}" in
+            simpledrm | vgem | swrast | vkms)
+                software_render=1
+                ;;
+        esac
+    done
+
+    if ((software_render == 0)); then
+        tagged OK "Rendering" "hardware (${render_nodes} render node)"
+    else
+        tagged WARN "Rendering" "software (${render_nodes} render node)"
+    fi
+
+    # Firmware coverage is reported per vendor directory, because a missing blob
+    # is what turns a supported driver into a device that never appears.
+    firmware_vendors=""
+    for vendor in i915 xe amdgpu nvidia intel iwlwifi rtw88 rtw89; do
+        [ -e "/lib/firmware/${vendor}" ] || continue
+        firmware_vendors="${firmware_vendors:+${firmware_vendors} }${vendor}"
+    done
+
+    if [ -n "${firmware_vendors}" ]; then
+        tagged OK "Firmware" "blobs for ${firmware_vendors}"
+    else
+        tagged WARN "Firmware" "no GPU or radio blobs in /lib/firmware"
+    fi
+
+    if have vainfo; then
+        if va_output="$(vainfo 2>/dev/null)"; then
+            if printf '%s\n' "${va_output}" | grep -q 'VAProfileH264'; then
+                va_driver="$(printf '%s\n' "${va_output}" |
+                    awk -F': ' '/vainfo: Driver version/ { print $2; exit }')"
+                tagged OK "VA-API" "H.264 decode (${va_driver:-driver unknown})"
+            else
+                tagged WARN "VA-API" "driver present, no H.264 profile"
+            fi
+        else
+            tagged WARN "VA-API" "no usable VA driver"
+        fi
+    else
+        tagged INFO "VA-API" "vainfo not installed"
+    fi
+
+    section "Audio and connectivity"
+
+    if systemctl --user is-active --quiet pipewire 2>/dev/null; then
+        tagged OK "pipewire" "active"
+    elif running pipewire; then
+        tagged OK "pipewire" "running"
+    else
+        tagged WARN "pipewire" "inactive"
+    fi
+
+    if systemctl --user is-active --quiet wireplumber 2>/dev/null; then
+        tagged OK "wireplumber" "active"
+    elif running wireplumber; then
+        tagged OK "wireplumber" "running"
+    else
+        tagged WARN "wireplumber" "inactive"
+    fi
+
+    if have wpctl; then
+        if wp_output="$(wpctl status 2>/dev/null)"; then
+            sink_count="$(printf '%s\n' "${wp_output}" | awk '
+                /Sinks:/ { in_sinks = 1; next }
+                /Sources:|Filters:|Streams:|Clients:/ { in_sinks = 0 }
+                in_sinks && NF { count++ }
+                END { print count + 0 }
+            ')"
+            if ((sink_count > 0)); then
+                tagged OK "wpctl status" "${sink_count} audio sink(s)"
+            else
+                tagged WARN "wpctl status" "no audio sink"
+            fi
+        else
+            tagged WARN "wpctl status" "no response from PipeWire"
+        fi
+    else
+        tagged INFO "wpctl status" "unavailable (wireplumber not installed)"
+    fi
+
+    if have nmcli; then
+        nm_state="$(nmcli -t -f STATE general 2>/dev/null | awk 'NR == 1 { print; exit }' || true)"
+        if [[ "${nm_state}" == "connected" ]]; then
+            tagged OK "NetworkManager" "${nm_state}"
+        elif [[ -n "${nm_state}" ]]; then
+            tagged WARN "NetworkManager" "${nm_state}"
+        else
+            tagged WARN "NetworkManager" "no response from nmcli"
+        fi
+
+        nm_wifi="$(nmcli -t -f WIFI general 2>/dev/null | awk 'NR == 1 { print; exit }' || true)"
+        if [[ "${nm_wifi}" == "enabled" ]]; then
+            tagged OK "Wi-Fi radio" "${nm_wifi}"
+        elif [[ -n "${nm_wifi}" ]]; then
+            tagged INFO "Wi-Fi radio" "${nm_wifi}"
+        else
+            tagged INFO "Wi-Fi radio" "not reported"
+        fi
+    else
+        tagged INFO "NetworkManager" "unavailable (nmcli not found)"
+    fi
+
+    bluetooth_found=0
+    for hci in /sys/class/bluetooth/hci*; do
+        [[ -e "${hci}" ]] || continue
+        bluetooth_found=$((bluetooth_found + 1))
+    done
+
+    if ((bluetooth_found == 0)); then
+        tagged INFO "Bluetooth" "no controller"
+    elif have bluetoothctl; then
+        bt_powered="$(bluetoothctl show 2>/dev/null | awk -F': ' '/Powered:/ { print $2; exit }' || true)"
+        if [[ "${bt_powered}" == "yes" ]]; then
+            tagged OK "Bluetooth" "powered (${bluetooth_found} controller)"
+        else
+            tagged WARN "Bluetooth" "present but not powered"
+        fi
+    else
+        tagged INFO "Bluetooth" "${bluetooth_found} controller (bluetoothctl missing)"
+    fi
+
+    battery_found=0
+    for battery in /sys/class/power_supply/BAT*; do
+        [[ -e "${battery}/capacity" ]] || continue
+        battery_found=$((battery_found + 1))
+        capacity="$(cat "${battery}/capacity" 2>/dev/null || printf 'unknown')"
+        status="$(cat "${battery}/status" 2>/dev/null || printf 'unknown')"
+        if ((battery_found == 1)); then
+            tagged INFO "Battery" "${capacity}% (${status})"
+        fi
+    done
+    if ((battery_found == 0)); then
+        tagged INFO "Battery" "none detected (desktop or VM)"
+    fi
+
+    backlight_found=0
+    for backlight in /sys/class/backlight/*; do
+        [[ -e "${backlight}" ]] || continue
+        backlight_found=$((backlight_found + 1))
+    done
+    backlight_writable=0
+    for backlight in /sys/class/backlight/*; do
+        [ -e "${backlight}/brightness" ] || continue
+        [ -w "${backlight}/brightness" ] && backlight_writable=$((backlight_writable + 1))
+    done
+
+    if ((backlight_found > 0 && backlight_writable > 0)); then
+        tagged OK "Backlight" "${backlight_found} device(s)"
+    elif ((backlight_found > 0)); then
+        tagged WARN "Backlight" "present but not writable (missing video group)"
+    else
+        tagged INFO "Backlight" "none detected"
+    fi
+
+    kbd_backlight_found=0
+    kbd_backlight_writable=0
+    for kbd_led in /sys/class/leds/*::kbd_backlight; do
+        [ -e "${kbd_led}" ] || continue
+        kbd_backlight_found=$((kbd_backlight_found + 1))
+        [ -w "${kbd_led}/brightness" ] && kbd_backlight_writable=$((kbd_backlight_writable + 1))
+    done
+    if ((kbd_backlight_found > 0 && kbd_backlight_writable > 0)); then
+        tagged OK "Keyboard backlight" "${kbd_backlight_found} device(s)"
+    elif ((kbd_backlight_found > 0)); then
+        tagged WARN "Keyboard backlight" "present but not writable (missing input group)"
+    else
+        tagged INFO "Keyboard backlight" "none detected"
+    fi
+
+    if have powerprofilesctl; then
+        tagged OK "Power profile" "$(powerprofilesctl get 2>/dev/null || printf 'unknown')"
+    else
+        tagged INFO "Power profile" "powerprofilesctl not installed"
+    fi
+
+    if [ -r /sys/power/state ] && grep -qw mem /sys/power/state; then
+        tagged OK "Suspend" "advertised in /sys/power/state"
+    else
+        tagged WARN "Suspend" "not advertised in /sys/power/state"
+    fi
+
+    if have rfkill; then
+        if rfkill_output="$(rfkill --noheadings --output TYPE,SOFT,HARD 2>/dev/null)"; then
+            blocked_radios="$(printf '%s\n' "${rfkill_output}" |
+                awk '$2 == "blocked" || $3 == "blocked" { count++ } END { print count + 0 }')"
+            if ((blocked_radios > 0)); then
+                tagged WARN "rfkill" "${blocked_radios} blocked radio(s)"
+            else
+                tagged OK "rfkill" "no blocked radios"
+            fi
+        else
+            tagged INFO "rfkill" "no radios reported"
+        fi
+    else
+        tagged INFO "rfkill" "not installed"
+    fi
+
+    section "System services"
+
+    zram_devices=0
+    if have zramctl; then
+        zram_output="$(zramctl --noheadings --output NAME 2>/dev/null || true)"
+        if [[ -n "${zram_output}" ]]; then
+            zram_devices="$(printf '%s\n' "${zram_output}" | awk 'NF { count++ } END { print count + 0 }')"
+        fi
+    fi
+
+    zram_swap=0
+    if [[ -r /proc/swaps ]] && grep -q '^/dev/zram' /proc/swaps 2>/dev/null; then
+        zram_swap=1
+    fi
+
+    if ((zram_devices > 0 && zram_swap == 1)); then
+        tagged OK "zram swap" "${zram_devices} device(s) active"
+    elif ((zram_devices > 0)); then
+        tagged WARN "zram swap" "${zram_devices} device(s), not used as swap"
+    else
+        tagged WARN "zram swap" "no zram device"
+    fi
+
+    ufw_state="unknown"
+    if have ufw; then
+        if ufw_output="$(ufw status 2>/dev/null)"; then
+            ufw_state="$(printf '%s\n' "${ufw_output}" | awk 'NR == 1 { print; exit }')"
+        else
+            ufw_state="unreadable without root"
+        fi
+    else
+        ufw_state="ufw not installed"
+    fi
+    case "${ufw_state}" in
+        "Status: active")
+            tagged OK "ufw" "active"
             ;;
-    esac
-done
-
-if ((software_render == 0)); then
-    tagged OK "Rendering" "hardware (${render_nodes} render node)"
-else
-    tagged WARN "Rendering" "software (${render_nodes} render node)"
-fi
-
-# Firmware coverage is reported per vendor directory, because a missing blob is
-# what turns a supported driver into a device that never appears.
-firmware_vendors=""
-for vendor in i915 xe amdgpu nvidia intel iwlwifi rtw88 rtw89; do
-    [ -e "/lib/firmware/${vendor}" ] || continue
-    firmware_vendors="${firmware_vendors:+${firmware_vendors} }${vendor}"
-done
-
-if [ -n "${firmware_vendors}" ]; then
-    tagged OK "Firmware" "blobs for ${firmware_vendors}"
-else
-    tagged WARN "Firmware" "no GPU or radio blobs in /lib/firmware"
-fi
-
-if command -v vainfo >/dev/null 2>&1; then
-    if va_output="$(vainfo 2>/dev/null)"; then
-        if printf '%s\n' "${va_output}" | grep -q 'VAProfileH264'; then
-            va_driver="$(printf '%s\n' "${va_output}" |
-                awk -F': ' '/vainfo: Driver version/ { print $2; exit }')"
-            tagged OK "VA-API" "H.264 decode (${va_driver:-driver unknown})"
-        else
-            tagged WARN "VA-API" "driver present, no H.264 profile"
-        fi
-    else
-        tagged WARN "VA-API" "no usable VA driver"
-    fi
-else
-    tagged INFO "VA-API" "vainfo not installed"
-fi
-
-section "Audio and connectivity"
-
-if systemctl --user is-active --quiet pipewire 2>/dev/null; then
-    tagged OK "pipewire" "active"
-elif command -v pgrep >/dev/null 2>&1 && pgrep -x pipewire >/dev/null 2>&1; then
-    tagged OK "pipewire" "running"
-else
-    tagged WARN "pipewire" "inactive"
-fi
-
-if systemctl --user is-active --quiet wireplumber 2>/dev/null; then
-    tagged OK "wireplumber" "active"
-elif command -v pgrep >/dev/null 2>&1 && pgrep -x wireplumber >/dev/null 2>&1; then
-    tagged OK "wireplumber" "running"
-else
-    tagged WARN "wireplumber" "inactive"
-fi
-
-if command -v wpctl >/dev/null 2>&1; then
-    if wp_output="$(wpctl status 2>/dev/null)"; then
-        sink_count="$(printf '%s\n' "${wp_output}" | awk '
-            /Sinks:/ { in_sinks = 1; next }
-            /Sources:|Filters:|Streams:|Clients:/ { in_sinks = 0 }
-            in_sinks && NF { count++ }
-            END { print count + 0 }
-        ')"
-        if ((sink_count > 0)); then
-            tagged OK "wpctl status" "${sink_count} audio sink(s)"
-        else
-            tagged WARN "wpctl status" "no audio sink"
-        fi
-    else
-        tagged WARN "wpctl status" "no response from PipeWire"
-    fi
-else
-    tagged INFO "wpctl status" "unavailable (wireplumber not installed)"
-fi
-
-if command -v nmcli >/dev/null 2>&1; then
-    nm_state="$(nmcli -t -f STATE general 2>/dev/null | head -n 1 || true)"
-    if [[ "${nm_state}" == "connected" ]]; then
-        tagged OK "NetworkManager" "${nm_state}"
-    elif [[ -n "${nm_state}" ]]; then
-        tagged WARN "NetworkManager" "${nm_state}"
-    else
-        tagged WARN "NetworkManager" "no response from nmcli"
-    fi
-
-    nm_wifi="$(nmcli -t -f WIFI general 2>/dev/null | head -n 1 || true)"
-    if [[ "${nm_wifi}" == "enabled" ]]; then
-        tagged OK "Wi-Fi radio" "${nm_wifi}"
-    elif [[ -n "${nm_wifi}" ]]; then
-        tagged INFO "Wi-Fi radio" "${nm_wifi}"
-    else
-        tagged INFO "Wi-Fi radio" "not reported"
-    fi
-else
-    tagged INFO "NetworkManager" "unavailable (nmcli not found)"
-fi
-
-bluetooth_found=0
-for hci in /sys/class/bluetooth/hci*; do
-    [[ -e "${hci}" ]] || continue
-    bluetooth_found=$((bluetooth_found + 1))
-done
-
-if ((bluetooth_found == 0)); then
-    tagged INFO "Bluetooth" "no controller"
-elif command -v bluetoothctl >/dev/null 2>&1; then
-    bt_powered="$(bluetoothctl show 2>/dev/null | awk -F': ' '/Powered:/ { print $2; exit }' || true)"
-    if [[ "${bt_powered}" == "yes" ]]; then
-        tagged OK "Bluetooth" "powered (${bluetooth_found} controller)"
-    else
-        tagged WARN "Bluetooth" "present but not powered"
-    fi
-else
-    tagged INFO "Bluetooth" "${bluetooth_found} controller (bluetoothctl missing)"
-fi
-
-battery_found=0
-for battery in /sys/class/power_supply/BAT*; do
-    [[ -e "${battery}/capacity" ]] || continue
-    battery_found=$((battery_found + 1))
-    capacity="$(cat "${battery}/capacity" 2>/dev/null || printf 'unknown')"
-    status="$(cat "${battery}/status" 2>/dev/null || printf 'unknown')"
-    if ((battery_found == 1)); then
-        tagged INFO "Battery" "${capacity}% (${status})"
-    fi
-done
-if ((battery_found == 0)); then
-    tagged INFO "Battery" "none detected (desktop or VM)"
-fi
-
-backlight_found=0
-for backlight in /sys/class/backlight/*; do
-    [[ -e "${backlight}" ]] || continue
-    backlight_found=$((backlight_found + 1))
-done
-backlight_writable=0
-for backlight in /sys/class/backlight/*; do
-    [ -e "${backlight}/brightness" ] || continue
-    [ -w "${backlight}/brightness" ] && backlight_writable=$((backlight_writable + 1))
-done
-
-if ((backlight_found > 0 && backlight_writable > 0)); then
-    tagged OK "Backlight" "${backlight_found} device(s)"
-elif ((backlight_found > 0)); then
-    tagged WARN "Backlight" "present but not writable (missing video group)"
-else
-    tagged INFO "Backlight" "none detected"
-fi
-
-kbd_backlight_found=0
-kbd_backlight_writable=0
-for kbd_led in /sys/class/leds/*::kbd_backlight; do
-    [ -e "${kbd_led}" ] || continue
-    kbd_backlight_found=$((kbd_backlight_found + 1))
-    [ -w "${kbd_led}/brightness" ] && kbd_backlight_writable=$((kbd_backlight_writable + 1))
-done
-if ((kbd_backlight_found > 0 && kbd_backlight_writable > 0)); then
-    tagged OK "Keyboard backlight" "${kbd_backlight_found} device(s)"
-elif ((kbd_backlight_found > 0)); then
-    tagged WARN "Keyboard backlight" "present but not writable (missing input group)"
-else
-    tagged INFO "Keyboard backlight" "none detected"
-fi
-
-if command -v powerprofilesctl >/dev/null 2>&1; then
-    tagged OK "Power profile" "$(powerprofilesctl get 2>/dev/null || printf 'unknown')"
-else
-    tagged INFO "Power profile" "powerprofilesctl not installed"
-fi
-
-if [ -r /sys/power/state ] && grep -qw mem /sys/power/state; then
-    tagged OK "Suspend" "advertised in /sys/power/state"
-else
-    tagged WARN "Suspend" "not advertised in /sys/power/state"
-fi
-
-if command -v rfkill >/dev/null 2>&1; then
-    if rfkill_output="$(rfkill --noheadings --output TYPE,SOFT,HARD 2>/dev/null)"; then
-        blocked_radios="$(printf '%s\n' "${rfkill_output}" |
-            awk '$2 == "blocked" || $3 == "blocked" { count++ } END { print count + 0 }')"
-        if ((blocked_radios > 0)); then
-            tagged WARN "rfkill" "${blocked_radios} blocked radio(s)"
-        else
-            tagged OK "rfkill" "no blocked radios"
-        fi
-    else
-        tagged INFO "rfkill" "no radios reported"
-    fi
-else
-    tagged INFO "rfkill" "not installed"
-fi
-
-section "System services"
-
-zram_devices=0
-if command -v zramctl >/dev/null 2>&1; then
-    zram_output="$(zramctl --noheadings --output NAME 2>/dev/null || true)"
-    if [[ -n "${zram_output}" ]]; then
-        zram_devices="$(printf '%s\n' "${zram_output}" | awk 'NF { count++ } END { print count + 0 }')"
-    fi
-fi
-
-zram_swap=0
-if [[ -r /proc/swaps ]] && grep -q '^/dev/zram' /proc/swaps 2>/dev/null; then
-    zram_swap=1
-fi
-
-if ((zram_devices > 0 && zram_swap == 1)); then
-    tagged OK "zram swap" "${zram_devices} device(s) active"
-elif ((zram_devices > 0)); then
-    tagged WARN "zram swap" "${zram_devices} device(s), not used as swap"
-else
-    tagged WARN "zram swap" "no zram device"
-fi
-
-ufw_state="unknown"
-if command -v ufw >/dev/null 2>&1; then
-    if ufw_output="$(ufw status 2>/dev/null)"; then
-        ufw_state="$(printf '%s\n' "${ufw_output}" | head -n 1)"
-    else
-        ufw_state="unreadable without root"
-    fi
-else
-    ufw_state="ufw not installed"
-fi
-case "${ufw_state}" in
-    "Status: active")
-        tagged OK "ufw" "active"
-        ;;
-    "Status: inactive")
-        tagged WARN "ufw" "inactive"
-        ;;
-    *)
-        tagged INFO "ufw" "${ufw_state}"
-        ;;
-esac
-
-if systemctl --user is-active --quiet xdg-desktop-portal-hyprland 2>/dev/null; then
-    tagged OK "xdg-desktop-portal-hyprland" "active"
-elif command -v pgrep >/dev/null 2>&1 && pgrep -x xdg-desktop-portal-hyprland >/dev/null 2>&1; then
-    tagged OK "xdg-desktop-portal-hyprland" "running"
-else
-    tagged WARN "xdg-desktop-portal-hyprland" "inactive"
-fi
-
-if command -v curl >/dev/null 2>&1; then
-    http_code="$(curl -sS -o /dev/null --max-time 5 -w '%{http_code}' "${apt_repo_url}" 2>/dev/null || true)"
-    case "${http_code}" in
-        200 | 301 | 302)
-            tagged OK "APT repository" "reachable (HTTP ${http_code})"
-            ;;
-        000 | "")
-            tagged WARN "APT repository" "unreachable"
+        "Status: inactive")
+            tagged WARN "ufw" "inactive"
             ;;
         *)
-            tagged WARN "APT repository" "HTTP ${http_code}"
+            tagged INFO "ufw" "${ufw_state}"
             ;;
     esac
-else
-    tagged INFO "APT repository" "curl not installed"
-fi
 
-section "Packages, disk, and recovery"
-
-# dpkg --audit reads the package database and needs no privileges. It reports
-# unpacked, half-configured, or half-installed packages, which is the state an
-# interrupted upgrade leaves behind.
-if command -v dpkg >/dev/null 2>&1; then
-    if [[ -z "$(dpkg --audit 2>&1 || true)" ]]; then
-        tagged OK "Package state" "dpkg --audit reports nothing"
+    if systemctl --user is-active --quiet xdg-desktop-portal-hyprland 2>/dev/null; then
+        tagged OK "xdg-desktop-portal-hyprland" "active"
+    elif running xdg-desktop-portal-hyprland; then
+        tagged OK "xdg-desktop-portal-hyprland" "running"
     else
-        tagged WARN "Package state" "unfinished packages; run: sudo dpkg --configure -a && sudo apt-get -f install"
+        tagged WARN "xdg-desktop-portal-hyprland" "inactive"
     fi
-else
-    tagged INFO "Package state" "dpkg not installed"
-fi
 
-# Free space is the other way an upgrade stops half way, and it is readable
-# without root. One GiB is the floor an upgrade of this image needs.
-for mount_point in / /home /var; do
-    [[ -d "${mount_point}" ]] || continue
-    avail_kib="$(df -Pk "${mount_point}" 2>/dev/null | awk 'NR == 2 { print $4 }' || true)"
-    [[ -n "${avail_kib}" ]] || continue
-    if [[ "${avail_kib}" -lt 1048576 ]]; then
-        tagged WARN "Free space ${mount_point}" "$((avail_kib / 1024)) MiB; an upgrade needs 1 GiB"
+    if have systemctl; then
+        failed_units system "Failed system units"
+        failed_units user "Failed user units"
     else
-        tagged OK "Free space ${mount_point}" "$((avail_kib / 1024)) MiB"
+        tagged INFO "Failed units" "systemctl not installed"
     fi
+
+    if ((offline == 0)); then
+        if have curl; then
+            http_code="$(curl -sS -o /dev/null --max-time 5 -w '%{http_code}' "${apt_repo_url}" 2>/dev/null || true)"
+            case "${http_code}" in
+                200 | 301 | 302)
+                    tagged OK "APT repository" "reachable (HTTP ${http_code})"
+                    ;;
+                000 | "")
+                    tagged WARN "APT repository" "unreachable"
+                    ;;
+                *)
+                    tagged WARN "APT repository" "HTTP ${http_code}"
+                    ;;
+            esac
+        else
+            tagged INFO "APT repository" "curl not installed"
+        fi
+    fi
+
+    section "Packages and commands"
+
+    if have dpkg-query; then
+        for package in fluorine-desktop fluorine-artwork fluorine-keyring hyprland; do
+            package_version="$(dpkg-query -W -f='${Version}' "${package}" 2>/dev/null || true)"
+            if [[ -n "${package_version}" ]]; then
+                tagged INFO "${package}" "${package_version}"
+            elif [[ "${package}" == fluorine-* ]]; then
+                tagged WARN "${package}" "not installed"
+            else
+                tagged INFO "${package}" "not installed"
+            fi
+        done
+    else
+        tagged INFO "Packages" "dpkg-query not installed"
+    fi
+
+    missing_commands=""
+    for command_name in "${required_commands[@]}"; do
+        have "${command_name}" || missing_commands="${missing_commands} ${command_name}"
+    done
+    if [[ -z "${missing_commands}" ]]; then
+        tagged OK "Required commands" "all ${#required_commands[@]} present"
+    else
+        tagged WARN "Required commands" "missing:${missing_commands}"
+    fi
+
+    section "Recent errors"
+
+    # Bounded by design: the last few high-priority entries, one line each. A
+    # full journal dump is neither useful in a report nor safe to share.
+    if have journalctl; then
+        if user_errors="$(journalctl --user -b -p warning --no-pager -n 6 -o cat 2>/dev/null)"; then
+            user_error_count="$(printf '%s\n' "${user_errors}" | awk 'NF { n++ } END { print n + 0 }')"
+            if ((user_error_count == 0)); then
+                tagged OK "User journal" "no warnings this boot"
+            else
+                tagged WARN "User journal" "${user_error_count} warning(s) this boot"
+                printf '%s\n' "${user_errors}" |
+                    awk 'NF && n < 3 { print "         " substr($0, 1, 140); n++ }'
+            fi
+        else
+            tagged INFO "User journal" "not readable (no user journal)"
+        fi
+
+        if system_errors="$(journalctl -b -p err --no-pager -n 6 -o cat 2>/dev/null)"; then
+            system_error_count="$(printf '%s\n' "${system_errors}" | awk 'NF { n++ } END { print n + 0 }')"
+            if ((system_error_count == 0)); then
+                tagged OK "System journal" "no errors this boot"
+            else
+                tagged WARN "System journal" "${system_error_count} error(s) this boot"
+                printf '%s\n' "${system_errors}" |
+                    awk 'NF && n < 3 { print "         " substr($0, 1, 140); n++ }'
+            fi
+        else
+            tagged INFO "System journal" "not readable without privileges"
+        fi
+    else
+        tagged INFO "Journal" "journalctl not installed"
+    fi
+
+    section "Packages, disk, and recovery"
+
+    # dpkg --audit reads the package database and needs no privileges. It reports
+    # unpacked, half-configured, or half-installed packages, which is the state an
+    # interrupted upgrade leaves behind.
+    if have dpkg; then
+        if [[ -z "$(dpkg --audit 2>&1 || true)" ]]; then
+            tagged OK "Package state" "dpkg --audit reports nothing"
+        else
+            tagged WARN "Package state" "unfinished packages; run: sudo dpkg --configure -a && sudo apt-get -f install"
+        fi
+    else
+        tagged INFO "Package state" "dpkg not installed"
+    fi
+
+    # Free space is the other way an upgrade stops half way, and it is readable
+    # without root. One GiB is the floor an upgrade of this image needs.
+    for mount_point in / /home /var; do
+        [[ -d "${mount_point}" ]] || continue
+        avail_kib="$(df -Pk "${mount_point}" 2>/dev/null | awk 'NR == 2 { print $4 }' || true)"
+        [[ -n "${avail_kib}" ]] || continue
+        if [[ "${avail_kib}" -lt 1048576 ]]; then
+            tagged WARN "Free space ${mount_point}" "$((avail_kib / 1024)) MiB; an upgrade needs 1 GiB"
+        else
+            tagged OK "Free space ${mount_point}" "$((avail_kib / 1024)) MiB"
+        fi
+    done
+
+    # The rollback path is only real on Btrfs, and it only covers the root
+    # subvolume. Say which of the two applies instead of implying both do.
+    root_fstype="$(findmnt -no FSTYPE / 2>/dev/null || true)"
+    if [[ "${root_fstype}" == "btrfs" ]] && [[ -e /etc/snapper/configs/root ]]; then
+        tagged OK "Snapshots" "btrfs root configured; flr-snapshot list"
+    elif [[ "${root_fstype}" == "btrfs" ]]; then
+        tagged WARN "Snapshots" "btrfs root without a Snapper configuration"
+    else
+        tagged INFO "Snapshots" "root is ${root_fstype:-unknown}; snapshots unavailable"
+    fi
+
+    if have journalctl; then
+        boots="$(journalctl --list-boots --no-pager 2>/dev/null | wc -l || true)"
+        if [[ "${boots}" -gt 1 ]]; then
+            tagged OK "Journal" "${boots} boots on disk; journalctl -b -1 for the last one"
+        elif [[ "${boots}" -eq 1 ]]; then
+            tagged INFO "Journal" "only the current boot is readable"
+        else
+            tagged INFO "Journal" "not readable by this user"
+        fi
+    fi
+
+    section "Summary"
+    printf '  %s: %d OK, %d WARN, %d INFO\n' "${program}" \
+        "${ok_count}" "${warn_count}" "${info_count}"
+}
+
+offline=0
+export_requested=0
+export_path=""
+
+while (($# > 0)); do
+    case "$1" in
+        --offline)
+            offline=1
+            shift
+            ;;
+        --export)
+            export_requested=1
+            if [[ $# -ge 2 && "$2" != -* ]]; then
+                export_path="$2"
+                shift 2
+            else
+                shift
+            fi
+            ;;
+        --export=*)
+            export_requested=1
+            export_path="${1#*=}"
+            shift
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            usage >&2
+            exit 2
+            ;;
+    esac
 done
 
-# The rollback path is only real on Btrfs, and it only covers the root
-# subvolume. Say which of the two applies instead of implying both do.
-root_fstype="$(findmnt -no FSTYPE / 2>/dev/null || true)"
-if [[ "${root_fstype}" == "btrfs" ]] && [[ -e /etc/snapper/configs/root ]]; then
-    tagged OK "Snapshots" "btrfs root configured; flr-snapshot list"
-elif [[ "${root_fstype}" == "btrfs" ]]; then
-    tagged WARN "Snapshots" "btrfs root without a Snapper configuration"
-else
-    tagged INFO "Snapshots" "root is ${root_fstype:-unknown}; snapshots unavailable"
+if ((export_requested == 0)); then
+    build_report
+    exit 0
 fi
 
-if command -v journalctl >/dev/null 2>&1; then
-    boots="$(journalctl --list-boots --no-pager 2>/dev/null | wc -l || true)"
-    if [[ "${boots}" -gt 1 ]]; then
-        tagged OK "Journal" "${boots} boots on disk; journalctl -b -1 for the last one"
-    elif [[ "${boots}" -eq 1 ]]; then
-        tagged INFO "Journal" "only the current boot is readable"
+if [[ -z "${export_path}" ]]; then
+    # XDG_STATE_HOME is authoritative when set; HOME is only the fallback, so a
+    # session that exports a state directory without HOME still works.
+    if [[ -n "${XDG_STATE_HOME:-}" ]]; then
+        state_home="${XDG_STATE_HOME}"
+    elif [[ -n "${HOME:-}" ]]; then
+        state_home="${HOME}/.local/state"
     else
-        tagged INFO "Journal" "not readable by this user"
+        printf 'error: neither XDG_STATE_HOME nor HOME is set; pass --export PATH\n' >&2
+        exit 3
     fi
+    export_path="${state_home}/fluorineos/diagnostics/flr-doctor-$(date -u +%Y%m%dT%H%M%SZ).txt"
 fi
 
-section "Summary"
-printf '  %s: %d OK, %d WARN, %d INFO\n' "${program}" \
-    "${ok_count}" "${warn_count}" "${info_count}"
+if [[ -e "${export_path}" ]]; then
+    printf 'error: refusing to overwrite existing file: %s\n' "${export_path}" >&2
+    exit 3
+fi
+
+export_dir="$(dirname -- "${export_path}")"
+if ! ( umask 077 && mkdir -p -- "${export_dir}" ); then
+    printf 'error: cannot create %s\n' "${export_dir}" >&2
+    exit 3
+fi
+
+report_file="$(mktemp)"
+trap 'rm -f -- "${report_file}"' EXIT
+
+build_report >"${report_file}"
+cat "${report_file}"
+
+if ! ( umask 077 && redact_stream <"${report_file}" >"${export_path}" ); then
+    printf 'error: cannot write %s\n' "${export_path}" >&2
+    exit 3
+fi
+
+printf '\nRedacted report: %s\n' "${export_path}"
+printf 'Mode 0600, written by this run only. Nothing was uploaded.\n'
+printf 'Review the file before sharing it; see docs/TROUBLESHOOTING.md.\n'
