@@ -23,8 +23,7 @@ usage() {
     printf 'Open the FluorineOS system menu in Fuzzel. The graphical settings\n'
     printf 'panel, network, Bluetooth, display layout, audio, display shader, power,\n'
     printf 'snapshots, workstation mode, diagnostics, the system monitor, and\n'
-    printf 'session actions are\n'
-    printf 'reachable from the keyboard alone.\n'
+    printf 'session actions are reachable from the keyboard alone.\n'
 }
 
 die() {
@@ -43,8 +42,6 @@ confirm() {
     [ "${selection}" = "${label}" ] || exit 0
 }
 
-command -v fuzzel >/dev/null 2>&1 || die "fuzzel is required but was not found"
-
 case "${1:-}" in
     -h | --help)
         usage
@@ -57,6 +54,8 @@ case "${1:-}" in
         exit 2
         ;;
 esac
+
+command -v fuzzel >/dev/null 2>&1 || die "fuzzel is required but was not found"
 
 # Launch a graphical control panel as a floating, centred window. The inline
 # rule only applies inside a Hyprland session; elsewhere the window opens
@@ -142,6 +141,7 @@ fi
 entries=(
     "Application Hub|SUPER + S|flr-ctl"
     "Settings|SUPER + ,|flr-settings"
+    "Screen Reader|Orca|preferences-desktop-accessibility"
     "Backup State|flr-sync backup|flr-ctl"
     "Restore Configs|flr-sync --gui|flr-ctl"
     "View Sync Status|flr-sync status|flr-ctl"
@@ -195,6 +195,12 @@ case "${selection}" in
         ;;
     "Settings"*)
         exec flr-settings
+        ;;
+    "Screen Reader"*)
+        if command -v orca >/dev/null 2>&1; then
+            launch_gui orca
+        fi
+        die "orca is not installed"
         ;;
     "Network Settings"*)
         if command -v flr-tui >/dev/null 2>&1; then
