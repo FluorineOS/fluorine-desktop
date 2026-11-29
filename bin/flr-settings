@@ -5,8 +5,8 @@ A native GTK4 and libadwaita control panel for the FluorineOS desktop. Every
 control delegates to an existing flr-* command, so the graphical panel and the
 keyboard workflow always read and write the same state.
 
-Sections: Appearance, Workstation, Displays, Network and Bluetooth, Audio, and
-System and Snapshots.
+Sections: Appearance, Workstation, Input, Accessibility, Displays, Network and
+Bluetooth, Audio, Notifications, Power, and System and Snapshots.
 """
 
 import json
@@ -38,12 +38,27 @@ IDLE_LABELS = ("5m", "10m", "15m", "Never")
 IDLE_SECONDS = (300, 600, 900, 0)
 BORDER_LABELS = ("1px", "1.5px", "2px")
 BORDER_VALUES = (1, 1.5, 2)
-SCALE_VALUES = (1.0, 1.25, 1.5)
+SCALE_VALUES = (1.0, 1.25, 1.5, 2.0)
 POWER_PROFILES = ("power-saver", "balanced", "performance")
 SHADERS = ("off", "night", "mono")
 MODES = ("work", "focus", "present")
 
-CONFIG_DEFAULTS = {"gaps_in": 4, "gaps_out": 6, "border_size": 2, "idle_lock": 300}
+# Default idle matches flr-config and the shipped hypridle listener: a missing
+# config.lua must not report a timeout the session does not honour.
+CONFIG_DEFAULTS = {
+    "gaps_in": 4,
+    "gaps_out": 6,
+    "border_size": 2,
+    "idle_lock": 600,
+    "tap_to_click": 1,
+    "natural_scroll": 1,
+    "disable_while_typing": 1,
+    "pointer_speed": 0.0,
+    "repeat_rate": 25,
+    "repeat_delay": 600,
+    "reduce_motion": 0,
+}
+FLOAT_KEYS = {"pointer_speed"}
 
 CSS = """
 window {
@@ -362,9 +377,10 @@ def read_config():
         if key not in values:
             continue
         try:
-            values[key] = int(round(float(raw.strip())))
+            number = float(raw.strip())
         except ValueError:
             continue
+        values[key] = number if key in FLOAT_KEYS else int(round(number))
     return values
 
 
@@ -392,6 +408,29 @@ def memory_summary():
     return "unknown"
 
 
+DOCUMENTATION_URL = "https://github.com/FluorineOS/fluorine/tree/main/docs"
+ISSUES_URL = "https://github.com/FluorineOS/fluorine/issues"
+
+
+def desktop_version():
+    """Hyprland version from the running session, or the installed package."""
+    if available("hyprctl"):
+        text = output(["hyprctl", "version"])
+        for line in text.splitlines():
+            if line.startswith("Hyprland"):
+                parts = line.split()
+                if len(parts) >= 2 and parts[1][:1].isdigit():
+                    return f"Hyprland {parts[1]}"
+                return line.strip()
+    version = output(["dpkg-query", "-W", "-f=${Version}", "hyprland"])
+    return f"Hyprland {version}" if version else "unknown"
+
+
+def system_architecture():
+    architecture = output(["dpkg", "--print-architecture"])
+    return architecture or os.uname().machine
+
+
 def gpu_driver():
     drivers = []
     for path in sorted(Path("/sys/class/drm").glob("card*/device/driver")):
@@ -412,6 +451,33 @@ def zram_summary():
     if not devices:
         return "no device"
     return f"{len(devices)} device(s): {', '.join(devices)}"
+
+
+def battery_state():
+    """Battery capacity and status from sysfs, or an empty list on a desktop."""
+    batteries = []
+    try:
+        paths = sorted(Path("/sys/class/power_supply").glob("BAT*"))
+    except OSError:
+        return batteries
+    for path in paths:
+        try:
+            capacity = (path / "capacity").read_text(encoding="utf-8").strip()
+            status = (path / "status").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        batteries.append({"name": path.name, "capacity": capacity, "status": status})
+    return batteries
+
+
+def dnd_enabled():
+    """Return the swaync Do Not Disturb state, or None when it is unavailable."""
+    if not available("swaync-client"):
+        return None
+    text = output(["swaync-client", "--get-dnd"], timeout=4).strip().lower()
+    if text in ("true", "false"):
+        return text == "true"
+    return None
 
 
 def wallpaper_files():
@@ -694,9 +760,13 @@ class SettingsWindow(Adw.ApplicationWindow):
         sections = [
             ("appearance", "Appearance", "flr-settings-symbolic"),
             ("workstation", "Workstation", "flr-mode-symbolic"),
+            ("input", "Input", "input-keyboard-symbolic"),
+            ("accessibility", "Accessibility", "preferences-desktop-accessibility-symbolic"),
             ("displays", "Displays", "flr-display-symbolic"),
             ("network", "Network and Bluetooth", "flr-network-symbolic"),
             ("audio", "Audio", "flr-audio-symbolic"),
+            ("notifications", "Notifications", "preferences-system-notifications-symbolic"),
+            ("power", "Power", "flr-battery-symbolic"),
             ("system", "System and Snapshots", "flr-monitor-symbolic"),
         ]
 
@@ -730,9 +800,13 @@ class SettingsWindow(Adw.ApplicationWindow):
     def build_pages(self):
         self.build_appearance()
         self.build_workstation()
+        self.build_input()
+        self.build_accessibility()
         self.build_displays()
         self.build_network()
         self.build_audio()
+        self.build_notifications()
+        self.build_power()
         self.build_system()
 
         self.nav.select_row(self.nav.get_row_at_index(0))
@@ -1036,6 +1110,253 @@ class SettingsWindow(Adw.ApplicationWindow):
         except OSError as error:
             self.toast(f"Could not update the marker: {error}")
 
+    def build_input(self):
+        page = self.page("input")
+        config = read_config()
+
+        pointer_panel = self.panel(
+            page,
+            "Pointer",
+            "Applied to Hyprland input settings now and saved in config.lua, "
+            "which flr-config applies again at the next login.",
+        )
+        speed_row = self.row(
+            pointer_panel,
+            "Pointer speed",
+            "Negative slows the pointer, positive speeds it up; 0 is the "
+            "shipped default.",
+        )
+        self.pointer_value = self.value_label(f"{float(config['pointer_speed']):g}")
+        self.pointer_scale = self.slider(
+            -1.0, 1.0, 0.1, float(config["pointer_speed"]), self.on_pointer_speed
+        )
+        pointer_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        pointer_box.append(self.pointer_scale)
+        pointer_box.append(self.pointer_value)
+        speed_row.append(pointer_box)
+
+        touchpad_panel = self.panel(
+            page,
+            "Touchpad",
+            "Hyprland applies these to the touchpad only. A machine without one "
+            "keeps the values and ignores them, so the controls stay usable.",
+        )
+        self.tap_switch = self.switch(
+            bool(config["tap_to_click"]),
+            lambda active: self.apply_input("tap_to_click", 1 if active else 0),
+        )
+        self.row(
+            touchpad_panel,
+            "Tap to click",
+            "A single tap presses the primary button.",
+        ).append(self.tap_switch)
+
+        self.natural_switch = self.switch(
+            bool(config["natural_scroll"]),
+            lambda active: self.apply_input("natural_scroll", 1 if active else 0),
+        )
+        self.row(
+            touchpad_panel,
+            "Natural scrolling",
+            "Two-finger movement follows the content instead of the scrollbar.",
+        ).append(self.natural_switch)
+
+        self.typing_switch = self.switch(
+            bool(config["disable_while_typing"]),
+            lambda active: self.apply_input(
+                "disable_while_typing", 1 if active else 0
+            ),
+        )
+        self.row(
+            touchpad_panel,
+            "Ignore while typing",
+            "Suppresses accidental taps while the keyboard is in use.",
+        ).append(self.typing_switch)
+
+        keyboard_panel = self.panel(
+            page,
+            "Keyboard",
+            "Repeat rate and delay are Hyprland input settings; the keymap "
+            "itself comes from the layout chosen during installation.",
+        )
+        rate_row = self.row(
+            keyboard_panel, "Repeat rate", "Keys repeated per second while held."
+        )
+        self.repeat_rate_value = self.value_label(f"{config['repeat_rate']}/s")
+        self.repeat_rate_scale = self.slider(
+            10, 100, 1, int(config["repeat_rate"]), self.on_repeat_rate
+        )
+        rate_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        rate_box.append(self.repeat_rate_scale)
+        rate_box.append(self.repeat_rate_value)
+        rate_row.append(rate_box)
+
+        delay_row = self.row(
+            keyboard_panel, "Repeat delay", "Milliseconds before repeating starts."
+        )
+        self.repeat_delay_value = self.value_label(f"{config['repeat_delay']} ms")
+        self.repeat_delay_scale = self.slider(
+            100, 2000, 50, int(config["repeat_delay"]), self.on_repeat_delay
+        )
+        delay_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        delay_box.append(self.repeat_delay_scale)
+        delay_box.append(self.repeat_delay_value)
+        delay_row.append(delay_box)
+
+        note = Gtk.Label(label=str(CONFIG_FILE), xalign=0, selectable=True)
+        note.add_css_class("panel-note")
+        keyboard_panel.append(note)
+
+        self.refreshers["input"] = self.refresh_input
+
+    def on_pointer_speed(self, value):
+        speed = round(value, 2)
+        self.pointer_value.set_text(f"{speed:g}")
+        self.queue_config("_speed_timeout", "pointer_speed", f"{speed:g}")
+
+    def on_repeat_rate(self, value):
+        rate = int(round(value))
+        self.repeat_rate_value.set_text(f"{rate}/s")
+        self.queue_config("_rate_timeout", "repeat_rate", str(rate))
+
+    def on_repeat_delay(self, value):
+        delay = int(round(value / 50.0)) * 50
+        self.repeat_delay_value.set_text(f"{delay} ms")
+        self.queue_config("_delay_timeout", "repeat_delay", str(delay))
+
+    def queue_config(self, attribute, key, value):
+        pending = getattr(self, attribute, None)
+        if pending:
+            GLib.source_remove(pending)
+        setattr(
+            self,
+            attribute,
+            GLib.timeout_add(180, lambda: self.commit_config(key, value)),
+        )
+
+    def commit_config(self, key, value):
+        result = run(["flr-config", "set", key, str(value)])
+        if result is None or result.returncode != 0:
+            detail = ""
+            if result is not None:
+                detail = ((result.stderr or "") + (result.stdout or "")).strip()
+            message = f"flr-config could not set {key}"
+            if detail:
+                message = f"{message}: {detail}"
+            self.toast(message)
+            return False
+        self.flash_status("Applied to config.lua")
+        return False
+
+    def apply_input(self, key, value):
+        self.commit_config(key, value)
+
+    def open_keybindings(self):
+        if not available("flr-keys"):
+            self.toast("flr-keys is not installed")
+            return
+        launch_float("flr-keys", 900, 560)
+
+    def refresh_input(self):
+        def refresh():
+            config = read_config()
+            speed = float(config["pointer_speed"])
+            if abs(self.pointer_scale.get_value() - speed) > 0.01:
+                self.pointer_scale.set_value(speed)
+                self.pointer_value.set_text(f"{speed:g}")
+            self.tap_switch.set_active(bool(config["tap_to_click"]))
+            self.natural_switch.set_active(bool(config["natural_scroll"]))
+            self.typing_switch.set_active(bool(config["disable_while_typing"]))
+            rate = int(config["repeat_rate"])
+            if int(self.repeat_rate_scale.get_value()) != rate:
+                self.repeat_rate_scale.set_value(rate)
+                self.repeat_rate_value.set_text(f"{rate}/s")
+            delay = int(config["repeat_delay"])
+            if int(self.repeat_delay_scale.get_value()) != delay:
+                self.repeat_delay_scale.set_value(delay)
+                self.repeat_delay_value.set_text(f"{delay} ms")
+
+        self.guarded(refresh)
+
+    def build_accessibility(self):
+        page = self.page("accessibility")
+        config = read_config()
+
+        reader_panel = self.panel(
+            page,
+            "Screen reader",
+            "Orca reads GTK and Qt applications through AT-SPI. Hyprland, "
+            "Waybar, the lock screen, and the greeter are not exposed to it, so "
+            "it reads applications, not the whole session.",
+        )
+        reader_buttons = self.action_row(
+            reader_panel, [("Open Orca", self.open_screen_reader, True)]
+        )
+        if not available("orca"):
+            for button in reader_buttons:
+                button.set_sensitive(False)
+                button.set_tooltip_text("orca is not installed")
+            note = Gtk.Label(
+                label="Orca is not installed; it ships with the hardware support set.",
+                xalign=0,
+                wrap=True,
+            )
+            note.add_css_class("row-sub")
+            reader_panel.append(note)
+
+        motion_panel = self.panel(
+            page,
+            "Motion",
+            "Hyprland window, workspace, and layer animations. The switch is "
+            "saved in config.lua and reapplied at login.",
+        )
+        motion_row = self.row(
+            motion_panel,
+            "Reduce motion",
+            "Stops compositor animations. Waybar and notification transitions "
+            "are separate and keep their short fades.",
+        )
+        self.motion_switch = self.switch(
+            bool(config["reduce_motion"]), self.apply_reduce_motion
+        )
+        motion_row.append(self.motion_switch)
+
+        keyboard_panel = self.panel(
+            page,
+            "Keyboard",
+            "Every window action, workspace switch, and panel has a key "
+            "binding; the cheatsheet is searchable and read-only.",
+        )
+        self.action_row(
+            keyboard_panel,
+            [("Show keybindings", self.open_keybindings, False)],
+        )
+
+        self.refreshers["accessibility"] = self.refresh_accessibility
+
+    def refresh_accessibility(self):
+        def refresh():
+            config = read_config()
+            self.motion_switch.set_active(bool(config["reduce_motion"]))
+
+        self.guarded(refresh)
+
+    def apply_reduce_motion(self, enabled):
+        result = run(
+            ["flr-config", "set", "reduce_motion", "1" if enabled else "0"]
+        )
+        if result is None or result.returncode != 0:
+            self.toast("Could not change the motion setting")
+            return
+        self.toast("Reduce motion on" if enabled else "Animations restored")
+
+    def open_screen_reader(self):
+        if not available("orca"):
+            self.toast("orca is not installed")
+            return
+        if not launch_float("orca", 900, 700):
+            self.toast("Could not start Orca")
+
     def build_displays(self):
         page = self.page("displays")
 
@@ -1166,15 +1487,6 @@ class SettingsWindow(Adw.ApplicationWindow):
             note.add_css_class("row-sub")
             bluetooth_panel.append(note)
 
-        power_panel = self.panel(
-            page, "Power profile", "Applied through power-profiles-daemon."
-        )
-        power_row = self.row(power_panel, "Profile", "Shown in the Waybar badge.")
-        self.power_dropdown = self.dropdown(
-            POWER_PROFILES, self.current_power_profile(), self.apply_power_profile
-        )
-        power_row.append(self.power_dropdown)
-
         self.refreshers["network"] = self.refresh_network
         self.refresh_network()
 
@@ -1230,9 +1542,6 @@ class SettingsWindow(Adw.ApplicationWindow):
                 connected = output(["bluetoothctl", "devices", "Connected"], timeout=4)
             count = len([line for line in connected.splitlines() if line.strip()])
             row.append(self.value_label(f"{count} connected"))
-
-            profile = self.current_power_profile()
-            self.power_dropdown.set_selected(POWER_PROFILES.index(profile))
 
         self.guarded(refresh)
 
@@ -1294,6 +1603,8 @@ class SettingsWindow(Adw.ApplicationWindow):
         self.input_mute = self.switch(False, self.on_input_mute)
         mute_in_row.append(self.input_mute)
 
+        self.action_row(output_panel, [("Open mixer", self.open_mixer, False)])
+
         if not audio_sink_present():
             for control in (
                 self.output_scale,
@@ -1315,6 +1626,12 @@ class SettingsWindow(Adw.ApplicationWindow):
 
         self.refreshers["audio"] = self.refresh_audio
         self.refresh_audio()
+
+    def open_mixer(self):
+        if not available("pavucontrol"):
+            self.toast("pavucontrol is not installed")
+            return
+        launch_float("pavucontrol", 900, 620)
 
     def audio_state(self, kind):
         if not available("wpctl"):
@@ -1371,6 +1688,133 @@ class SettingsWindow(Adw.ApplicationWindow):
     def on_input_mute(self, muted):
         run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "1" if muted else "0"])
 
+    def build_notifications(self):
+        page = self.page("notifications")
+
+        panel = self.panel(
+            page,
+            "Do Not Disturb",
+            "Notifications are still collected; popups are suppressed. The "
+            "state is read and written through swaync-client, so this switch "
+            "and the notification panel always agree.",
+        )
+        state = dnd_enabled()
+        row = self.row(
+            panel,
+            "Do Not Disturb",
+            "The notification panel is still one click away.",
+        )
+        self.dnd_switch = self.switch(bool(state), self.apply_dnd)
+        if state is None:
+            self.dnd_switch.set_sensitive(False)
+            reason = (
+                "swaync-client was not found; install sway-notification-center."
+                if not available("swaync-client")
+                else "swaync is not running, so its state cannot be read."
+            )
+            self.dnd_switch.set_tooltip_text(reason)
+            note = Gtk.Label(label=reason, xalign=0, wrap=True)
+            note.add_css_class("row-sub")
+            panel.append(note)
+        row.append(self.dnd_switch)
+
+        self.action_row(
+            panel,
+            [("Open notification panel", self.open_notifications, True)],
+        )
+
+        self.refreshers["notifications"] = self.refresh_notifications
+
+    def refresh_notifications(self):
+        def refresh():
+            state = dnd_enabled()
+            if state is None:
+                self.dnd_switch.set_sensitive(False)
+                self.dnd_switch.set_tooltip_text("swaync is not running")
+                return
+            self.dnd_switch.set_sensitive(True)
+            self.dnd_switch.set_tooltip_text(None)
+            self.dnd_switch.set_active(state)
+
+        self.guarded(refresh)
+
+    def apply_dnd(self, enabled):
+        flag = "--dnd-on" if enabled else "--dnd-off"
+        result = run(["swaync-client", flag])
+        if result is None or result.returncode != 0:
+            self.toast("Could not change Do Not Disturb")
+            return
+        self.toast("Do Not Disturb on" if enabled else "Do Not Disturb off")
+
+    def open_notifications(self):
+        if not available("swaync-client"):
+            self.toast("swaync-client is not installed")
+            return
+        if run(["swaync-client", "--open-panel"]) is None:
+            self.toast("Could not open the notification panel")
+
+    def build_power(self):
+        page = self.page("power")
+
+        profile_panel = self.panel(
+            page,
+            "Power profile",
+            "Applied through power-profiles-daemon; the Waybar badge shows the "
+            "same value.",
+        )
+        profile_row = self.row(
+            profile_panel,
+            "Profile",
+            "Balanced is reported when the daemon cannot name a profile.",
+        )
+        self.power_dropdown = self.dropdown(
+            POWER_PROFILES, self.current_power_profile(), self.apply_power_profile
+        )
+        profile_row.append(self.power_dropdown)
+
+        battery_panel = self.panel(
+            page,
+            "Battery",
+            "Read-only, from /sys/class/power_supply. Desktops report no battery.",
+        )
+        self.battery_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        battery_panel.append(self.battery_box)
+
+        self.refreshers["power"] = self.refresh_power
+        self.refresh_power()
+
+    def refresh_power(self):
+        batteries = battery_state()
+
+        def refresh():
+            for battery in batteries:
+                row = self.row(
+                    self.battery_box,
+                    battery["name"],
+                    battery["status"].lower() or "state unknown",
+                )
+                row.append(self.value_label(f"{battery['capacity']}%"))
+
+            if not batteries:
+                note = Gtk.Label(
+                    label="No battery was reported; this is expected on a desktop.",
+                    xalign=0,
+                    wrap=True,
+                )
+                note.add_css_class("row-sub")
+                self.battery_box.append(note)
+
+            profile = self.current_power_profile()
+            self.power_dropdown.set_selected(POWER_PROFILES.index(profile))
+
+        while True:
+            child = self.battery_box.get_first_child()
+            if child is None:
+                break
+            self.battery_box.remove(child)
+
+        self.guarded(refresh)
+
     def build_system(self):
         page = self.page("system")
 
@@ -1380,8 +1824,10 @@ class SettingsWindow(Adw.ApplicationWindow):
 
         snapshot_panel = self.panel(
             page,
-            "Snapshots",
-            "Btrfs snapshots through snapper; flr-snapshot may ask for your password.",
+            "Snapshots and updates",
+            "Btrfs snapshots through snapper; flr-snapshot may ask for your "
+            "password. Update status is not cached: Run System Update refreshes "
+            "APT metadata and lists what can be upgraded before changing anything.",
         )
         buffer = Gtk.TextBuffer()
         view = Gtk.TextView(buffer=buffer)
@@ -1427,7 +1873,12 @@ class SettingsWindow(Adw.ApplicationWindow):
 
         entries = [
             ("Distribution", os_release("PRETTY_NAME")),
+            ("Version", os_release("VERSION_ID")),
+            ("Debian base", os_release("VERSION_CODENAME")),
+            ("Desktop", desktop_version()),
+            ("Architecture", system_architecture()),
             ("Kernel", os.uname().release),
+            ("Hostname", os.uname().nodename),
             ("GPU driver", gpu_driver()),
             ("Memory", memory_summary()),
             ("ZRAM", zram_summary()),
@@ -1436,6 +1887,15 @@ class SettingsWindow(Adw.ApplicationWindow):
         for title, value in entries:
             row = self.row(self.system_box, title)
             row.append(self.value_label(value))
+
+        for title, url in (
+            ("Documentation", DOCUMENTATION_URL),
+            ("Report a problem", ISSUES_URL),
+        ):
+            row = self.row(self.system_box, title)
+            link = Gtk.Label(label=url, xalign=1, selectable=True)
+            link.add_css_class("value")
+            row.append(link)
 
     def load_snapshots(self):
         self.snapshot_buffer.set_text("Reading the snapshot list...")
