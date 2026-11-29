@@ -1,5 +1,5 @@
 skel/.config/* etc/skel/.config/
-bin/* usr/bin/
+bin/flr-* usr/bin/
 shaders/* usr/share/fluorineos/shaders/
 applications/*.desktop usr/share/applications/
 mimeapps.list etc/xdg/
