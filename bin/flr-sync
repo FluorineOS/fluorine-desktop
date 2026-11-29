@@ -130,6 +130,11 @@ SOURCES = (
     (".config/fluorine", Path.home() / ".config" / "fluorine"),
     (".config/hypr", Path.home() / ".config" / "hypr"),
     (".config/waybar", Path.home() / ".config" / "waybar"),
+    (".config/kitty", Path.home() / ".config" / "kitty"),
+    (".config/fuzzel", Path.home() / ".config" / "fuzzel"),
+    (".config/swaync", Path.home() / ".config" / "swaync"),
+    (".config/kanshi", Path.home() / ".config" / "kanshi"),
+    (".config/mimeapps.list", Path.home() / ".config" / "mimeapps.list"),
     (".bashrc", Path.home() / ".bashrc"),
     (".bash_aliases", Path.home() / ".bash_aliases"),
 )
