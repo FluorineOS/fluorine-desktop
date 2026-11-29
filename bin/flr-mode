@@ -193,7 +193,10 @@ switch_to() {
             start_idle
             ;;
         focus)
-            apply_layout "keyword general:gaps_in 0;keyword general:gaps_out 0;keyword general:border_size 1;keyword decoration:inactive_opacity 0.85"
+            # No transparency in any profile: the design system keeps window
+            # opacity at 1.0 everywhere, so focus is told apart by the border,
+            # the gaps, the hidden bar, and do not disturb.
+            apply_layout "keyword general:gaps_in 0;keyword general:gaps_out 0;keyword general:border_size 1"
             hide_bar
             set_dnd --dnd-on
             ;;
