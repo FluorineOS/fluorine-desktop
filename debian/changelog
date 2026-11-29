@@ -1,3 +1,27 @@
+fluorine-desktop (0.17.0) trixie; urgency=medium
+
+  * Add a commented Hyprland override template at ~/.config/hypr/local.lua and load it
+    after the shipped configuration. Prepend ~/.local/bin to PATH so user scripts
+    resolve before packaged commands.
+  * Expand flr-config with a read-only check, a defaults comparison for user files,
+    pointer and touchpad settings, keyboard repeat settings, and reduced motion.
+    Apply the keyboard layout written by the installer and start flr-config before
+    hypridle. A rejected geometry keyword no longer aborts the rest of the apply.
+  * Add Input, Accessibility, Notifications, and Power sections to flr-settings and
+    expand the system summary and support links.
+  * Add offline, redacted export reports to flr-doctor.
+  * Let flr-ctl show help when fuzzel is absent and add a Screen Reader entry to the
+    system menu.
+  * Back up additional desktop configuration paths with flr-sync and use the
+    dedicated flr-sync icon.
+  * Guard flr-store and flr-update network operations when no default route exists.
+  * flr-mode focus keeps full opacity, matching the design system.
+  * Install only flr-* utilities from bin and keep Python bytecode out of the package.
+  * Point the live install notification at SUPER + Escape and the Install FluorineOS
+    menu entry.
+
+ -- gowthvm <gowthamgkofficial@gmail.com>  Sun, 29 Nov 2026 12:00:00 +0530
+
 fluorine-desktop (0.16.3) trixie; urgency=medium
 
   * flr-onboard names the installer on the live medium instead of opening the
