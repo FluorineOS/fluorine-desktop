@@ -52,6 +52,7 @@ if [[ -d "${live_marker}" ]]; then
     if ! notify-send -a "FluorineOS" -u normal -t 15000 -r 995 \
         -h string:x-canonical-private-synchronous:flr-onboard \
         "Install FluorineOS" "SUPER + Escape opens the system menu; Install FluorineOS starts the installer.
+SUPER + D opens the launcher, where Install FluorineOS is listed.
 SUPER + / lists every keybinding."; then
         printf '%s: the install hint could not be shown; it will retry on the next login.\n' \
             "${program}" >&2
