@@ -35,6 +35,22 @@ new_case() {
     printf '%s' "${dir}"
 }
 
+test_ctl_help_without_fuzzel() {
+    local dir rc output
+
+    dir=$(new_case ctl-help)
+    rc=0
+    output=$(PATH="${dir}/bin:/usr/bin:/bin" bash "${repo_root}/bin/flr-ctl" --help 2>&1) || rc=$?
+
+    if [ "${rc}" -ne 0 ]; then
+        fail_test "flr-ctl help without fuzzel" "exit ${rc}: ${output}"
+    elif ! grep -q 'Open the FluorineOS system menu' <<<"${output}"; then
+        fail_test "flr-ctl help without fuzzel" "usage text is missing"
+    else
+        pass_test "flr-ctl help does not require fuzzel"
+    fi
+}
+
 test_ctl_confirmation() {
     local dir output rc
     dir=$(new_case ctl)
@@ -267,6 +283,46 @@ STUB
     fi
 }
 
+test_update_offline() {
+    local dir output rc
+    dir=$(new_case update-offline)
+
+    stub "${dir}/bin/apt-get" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${APT_LOG:?}"
+exit 0
+STUB
+    stub "${dir}/bin/sudo" <<'STUB'
+#!/usr/bin/env bash
+exec "$@"
+STUB
+    stub "${dir}/bin/ip" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+
+    if output=$(
+        PATH="${dir}/bin:${PATH}" \
+            HOME="${dir}/home" \
+            APT_LOG="${dir}/apt.log" \
+            bash "${repo_root}/bin/flr-update" --check 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+
+    if [ "${rc}" -eq 0 ]; then
+        fail_test "flr-update offline guard" "the command succeeded without a route"
+    elif ! grep -q 'no default network route' <<<"${output}"; then
+        fail_test "flr-update offline guard" "no offline message: ${output}"
+    elif [ -e "${dir}/apt.log" ]; then
+        fail_test "flr-update offline guard" "apt-get ran while offline"
+    else
+        pass_test "flr-update stops before apt when no route exists"
+    fi
+}
+
 test_update_snapshot_gate() {
     local dir output rc
     dir=$(new_case update)
@@ -296,6 +352,10 @@ STUB
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${SNAPSHOT_LOG:?}"
 exit "${SNAPSHOT_RC:-0}"
+STUB
+    stub "${dir}/bin/ip" <<'STUB'
+#!/usr/bin/env bash
+printf 'default via 192.0.2.1 dev eth0\n'
 STUB
 
     if output=$(
@@ -335,6 +395,8 @@ STUB
 
     if [ "${rc}" -ne 0 ] || ! grep -qx 'upgrade' "${dir}/apt.log" 2>/dev/null; then
         fail_test "flr-update success" "exit ${rc}: ${output}"
+    elif ! grep -q 'flr-config defaults diff' <<<"${output}"; then
+        fail_test "flr-update migration notice" "no defaults review hint: ${output}"
     else
         pass_test "flr-update upgrades after a successful snapshot"
     fi
@@ -440,6 +502,9 @@ def require_version(*_args, **_kwargs):
 PY
 
     cat >"${dir}/gi/repository.py" <<'PY'
+import os
+
+
 class _Thing:
     def __init__(self, *args, **kwargs):
         pass
@@ -453,7 +518,7 @@ class _Namespace:
 class _GLib(_Namespace):
     @staticmethod
     def get_user_config_dir():
-        return "/tmp/flr-settings-test/config"
+        return os.environ.get("FLR_TEST_CONFIG_DIR", "/tmp/flr-settings-test/config")
 
     @staticmethod
     def get_user_state_dir():
@@ -468,9 +533,12 @@ Gtk = _Namespace()
 PY
 
     if output=$(
-        PYTHONPATH="${dir}" python3 - "${repo_root}" <<'PY' 2>&1
+        PYTHONPATH="${dir}" FLR_TEST_CONFIG_DIR="${dir}/config-home" \
+            python3 - "${repo_root}" <<'PY' 2>&1
 import importlib.machinery
 import importlib.util
+import os
+import pathlib
 import sys
 
 root = sys.argv[1]
@@ -495,6 +563,7 @@ assert "--columns=application" in calls[0]
 assert store.flatpak_installed("org.example.Other") is False
 
 sync = load("flr_sync", root + "/bin/flr-sync")
+assert {".config/kitty", ".config/fuzzel", ".config/swaync", ".config/kanshi", ".config/mimeapps.list"} <= {name for name, _ in sync.SOURCES}
 ok, lines = sync.restore_snapshot(confirmed=False)
 assert ok is False
 assert any("--yes" in line for line in lines)
@@ -508,6 +577,17 @@ class Completed:
 
 
 settings = load("flr_settings", root + "/bin/flr-settings")
+settings.CONFIG_FILE = pathlib.Path(os.environ["FLR_TEST_CONFIG_DIR"]) / "fluorine" / "config.lua"
+values = settings.read_config()
+assert values["pointer_speed"] == 0.0
+assert values["idle_lock"] == 600
+settings.CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+settings.CONFIG_FILE.write_text("pointer_speed = -0.5\nrepeat_rate = 40\n")
+values = settings.read_config()
+assert values["pointer_speed"] == -0.5
+assert values["repeat_rate"] == 40
+assert values["natural_scroll"] == 1
+assert values["reduce_motion"] == 0
 calls = []
 
 
@@ -573,6 +653,10 @@ window = DummyWindow()
 settings.SettingsWindow.apply_scale(window, "1.25")
 assert any("Scale set to 1.25" in item for item in window.messages)
 
+window = DummyWindow()
+settings.SettingsWindow.apply_dnd(window, True)
+assert any("Do Not Disturb on" in item for item in window.messages)
+
 print("python helper checks passed")
 PY
     ); then
@@ -614,6 +698,8 @@ STUB
 
     if [ "${status}" -ne 0 ]; then
         fail_test "flr-ctl installed system" "exit ${status}"
+    elif ! grep -qa 'Screen Reader' "${menu}"; then
+        fail_test "flr-ctl installed system" "the screen reader entry is missing"
     elif grep -qa 'Install FluorineOS' "${menu}"; then
         fail_test "flr-ctl installed system" "the installer entry is offered without a live marker"
     else
@@ -797,17 +883,550 @@ STUB
     fi
 }
 
+# The installer's layout choice lives in /etc/default/keyboard; the session has
+# to push it into Hyprland instead of silently typing US.
+test_config_check() {
+    local dir cfg before after first second rc output
+    dir=$(new_case config-check)
+    cfg="${dir}/xdg/fluorine/config.lua"
+    mkdir -p "${dir}/xdg/fluorine"
+
+    cat >"${cfg}" <<'EOF'
+-- A hand-written note that must survive a check.
+gaps_in = 8
+border_size = 9
+tap_to_click = 1
+reduce_motion = 2
+custom_note = keep me
+EOF
+
+    before=$(cksum "${cfg}")
+    if output=$(
+        HOME="${dir}/home" XDG_CONFIG_HOME="${dir}/xdg" \
+            bash "${repo_root}/bin/flr-config" check 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+    after=$(cksum "${cfg}")
+
+    if [ "${rc}" -eq 0 ]; then
+        fail_test "flr-config check rejects invalid values" "exit 0: ${output}"
+    elif ! grep -q 'border_size = 9' <<<"${output}" ||
+        ! grep -q 'reduce_motion = 2' <<<"${output}"; then
+        fail_test "flr-config check rejects invalid values" "missing detail: ${output}"
+    elif ! grep -q 'custom_note is not a recognized key' <<<"${output}"; then
+        fail_test "flr-config check reports unknown keys" "${output}"
+    elif [ "${before}" != "${after}" ]; then
+        fail_test "flr-config check is read-only" "the file changed"
+    else
+        pass_test "flr-config check reports invalid and unknown entries read-only"
+    fi
+
+    first=$(HOME="${dir}/home" XDG_CONFIG_HOME="${dir}/xdg" \
+        bash "${repo_root}/bin/flr-config" check 2>&1 || true)
+    second=$(HOME="${dir}/home" XDG_CONFIG_HOME="${dir}/xdg" \
+        bash "${repo_root}/bin/flr-config" check 2>&1 || true)
+    if [ "${first}" = "${second}" ]; then
+        pass_test "flr-config check is repeatable"
+    else
+        fail_test "flr-config check is repeatable" "output differed between runs"
+    fi
+
+    cat >"${cfg}" <<'EOF'
+-- valid configuration with a user note
+gaps_in = 8
+gaps_out = 6
+border_size = 2
+idle_lock = 0
+tap_to_click = 1
+natural_scroll = 0
+disable_while_typing = 0
+pointer_speed = -0.5
+repeat_rate = 25
+repeat_delay = 600
+reduce_motion = 1
+EOF
+
+    if output=$(
+        HOME="${dir}/home" XDG_CONFIG_HOME="${dir}/xdg" \
+            bash "${repo_root}/bin/flr-config" check 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+    if [ "${rc}" -ne 0 ] || ! grep -q 'configuration is valid' <<<"${output}"; then
+        fail_test "flr-config check accepts a valid configuration" "exit ${rc}: ${output}"
+    else
+        pass_test "flr-config check accepts a valid configuration"
+    fi
+
+    printf 'custom_note = keep me\n' >>"${cfg}"
+
+    if output=$(
+        HOME="${dir}/home" XDG_CONFIG_HOME="${dir}/xdg" \
+            bash "${repo_root}/bin/flr-config" set gaps_in 10 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+    if [ "${rc}" -ne 0 ] || ! grep -qx 'gaps_in = 10' "${cfg}" ||
+        ! grep -qx 'custom_note = keep me' "${cfg}" ||
+        ! grep -qx -- '-- valid configuration with a user note' "${cfg}"; then
+        fail_test "flr-config set preserves custom content" "exit ${rc}: ${output}"
+    else
+        pass_test "flr-config set preserves comments and unknown keys"
+    fi
+
+    cat >"${cfg}" <<'EOF'
+-- Configuration written before reduce_motion existed.
+gaps_in = 4
+gaps_out = 6
+border_size = 2
+idle_lock = 600
+tap_to_click = 1
+natural_scroll = 1
+disable_while_typing = 1
+pointer_speed = 0
+repeat_rate = 25
+repeat_delay = 600
+EOF
+
+    if output=$(
+        HOME="${dir}/home" XDG_CONFIG_HOME="${dir}/xdg" \
+            bash "${repo_root}/bin/flr-config" status 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+    if [ "${rc}" -ne 0 ] || ! grep -qx 'reduce_motion = 0' <<<"${output}"; then
+        fail_test "flr-config applies defaults to an older file" "exit ${rc}: ${output}"
+    elif ! HOME="${dir}/home" XDG_CONFIG_HOME="${dir}/xdg" \
+        bash "${repo_root}/bin/flr-config" check 2>&1 |
+        grep -q 'reduce_motion has no entry'; then
+        fail_test "flr-config reports a missing new key" "no note for reduce_motion"
+    else
+        pass_test "flr-config keeps older files valid with new defaults"
+    fi
+
+    rm -f "${cfg}"
+    if output=$(
+        HOME="${dir}/home" XDG_CONFIG_HOME="${dir}/xdg" \
+            bash "${repo_root}/bin/flr-config" check 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+    if [ "${rc}" -ne 0 ] || ! grep -q 'does not exist' <<<"${output}"; then
+        fail_test "flr-config check handles a missing file" "exit ${rc}: ${output}"
+    else
+        pass_test "flr-config check handles a missing configuration file"
+    fi
+}
+
+test_config_keyboard() {
+    local dir log
+    dir=$(new_case config-keyboard)
+    log="${dir}/hyprctl.log"
+
+    stub "${dir}/bin/hyprctl" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${HYPRCTL_LOG}"
+exit 0
+STUB
+
+    printf 'XKBLAYOUT="de"\nXKBVARIANT="nodeadkeys"\nXKBOPTIONS="caps:escape"\n' \
+        >"${dir}/keyboard"
+
+    PATH="${dir}/bin:${PATH}" \
+        HOME="${dir}/home" \
+        XDG_CONFIG_HOME="${dir}/config" \
+        XDG_STATE_HOME="${dir}/state" \
+        HYPRLAND_INSTANCE_SIGNATURE=test \
+        FLR_KEYBOARD_CONF="${dir}/keyboard" \
+        HYPRCTL_LOG="${log}" \
+        bash "${repo_root}/bin/flr-config" apply >/dev/null 2>&1 || true
+
+    if ! grep -qa 'input:kb_layout de' "${log}" 2>/dev/null; then
+        fail_test "flr-config keyboard" "the layout was not applied"
+    elif ! grep -qa 'input:kb_variant nodeadkeys' "${log}" 2>/dev/null; then
+        fail_test "flr-config keyboard" "the variant was not applied"
+    elif ! grep -qa 'input:kb_options caps:escape' "${log}" 2>/dev/null; then
+        fail_test "flr-config keyboard" "the options were not applied"
+    else
+        pass_test "flr-config applies the installed keyboard layout"
+    fi
+}
+
+# Input state lives beside the geometry in config.lua. The panel writes it
+# through flr-config, so the validation and the apply path have to be tested
+# here rather than only in the GUI.
+test_config_input() {
+    local dir log cfg rc output
+    dir=$(new_case config-input)
+    log="${dir}/hyprctl.log"
+    cfg="${dir}/xdg/fluorine/config.lua"
+
+    stub "${dir}/bin/hyprctl" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${HYPRCTL_LOG}"
+exit 0
+STUB
+
+    printf 'XKBLAYOUT="us"\n' >"${dir}/keyboard"
+
+    if output=$(
+        PATH="${dir}/bin:${PATH}" \
+            HOME="${dir}/home" \
+            XDG_CONFIG_HOME="${dir}/xdg" \
+            HYPRLAND_INSTANCE_SIGNATURE=test \
+            FLR_KEYBOARD_CONF="${dir}/keyboard" \
+            HYPRCTL_LOG="${log}" \
+            bash "${repo_root}/bin/flr-config" set pointer_speed -0.5 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+
+    if [ "${rc}" -ne 0 ]; then
+        fail_test "flr-config pointer speed" "exit ${rc}: ${output}"
+    elif ! grep -qx 'pointer_speed = -0.5' "${cfg}" 2>/dev/null; then
+        fail_test "flr-config pointer speed" "config.lua did not keep the value"
+    elif ! grep -q 'input:sensitivity -0.5' "${log}" 2>/dev/null; then
+        fail_test "flr-config pointer speed" "the sensitivity was not applied"
+    elif ! grep -q 'input:repeat_rate 25' "${log}" 2>/dev/null; then
+        fail_test "flr-config pointer speed" "the default repeat rate was not applied"
+    else
+        pass_test "flr-config writes and applies the pointer and repeat state"
+    fi
+
+    if output=$(
+        PATH="${dir}/bin:${PATH}" \
+            HOME="${dir}/home" \
+            XDG_CONFIG_HOME="${dir}/xdg" \
+            HYPRLAND_INSTANCE_SIGNATURE=test \
+            FLR_KEYBOARD_CONF="${dir}/keyboard" \
+            HYPRCTL_LOG="${log}" \
+            bash "${repo_root}/bin/flr-config" set repeat_rate 500 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+
+    if [ "${rc}" -eq 0 ]; then
+        fail_test "flr-config repeat rate range" "500 keys per second was accepted"
+    elif grep -q 'repeat_rate = 500' "${cfg}" 2>/dev/null; then
+        fail_test "flr-config repeat rate range" "the invalid value reached config.lua"
+    else
+        pass_test "flr-config rejects an out-of-range repeat rate"
+    fi
+
+    if output=$(
+        env -u HYPRLAND_INSTANCE_SIGNATURE \
+            PATH="${dir}/bin:${PATH}" \
+            HOME="${dir}/home" \
+            XDG_CONFIG_HOME="${dir}/xdg" \
+            FLR_KEYBOARD_CONF="${dir}/keyboard" \
+            HYPRCTL_LOG="${log}" \
+            bash "${repo_root}/bin/flr-config" set repeat_delay 900 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+
+    if [ "${rc}" -ne 0 ] || ! grep -qx 'repeat_delay = 900' "${cfg}" 2>/dev/null; then
+        fail_test "flr-config input outside Hyprland" "exit ${rc}: ${output}"
+    elif ! grep -q 'next session' <<<"${output}"; then
+        fail_test "flr-config input outside Hyprland" "missing the deferred-apply note"
+    else
+        pass_test "flr-config saves input state without a running Hyprland"
+    fi
+
+    if output=$(
+        PATH="${dir}/bin:${PATH}" \
+            HOME="${dir}/home" \
+            XDG_CONFIG_HOME="${dir}/xdg" \
+            HYPRLAND_INSTANCE_SIGNATURE=test \
+            FLR_KEYBOARD_CONF="${dir}/keyboard" \
+            HYPRCTL_LOG="${log}" \
+            bash "${repo_root}/bin/flr-config" set reduce_motion 1 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+
+    if [ "${rc}" -ne 0 ] || ! grep -qx 'reduce_motion = 1' "${cfg}" 2>/dev/null; then
+        fail_test "flr-config reduce motion" "exit ${rc}: ${output}"
+    elif ! grep -q 'animations:enabled 0' "${log}" 2>/dev/null; then
+        fail_test "flr-config reduce motion" "animations were not disabled"
+    else
+        pass_test "flr-config stores reduce motion and disables animations"
+    fi
+
+    if PATH="${dir}/bin:${PATH}" \
+        HOME="${dir}/home" \
+        XDG_CONFIG_HOME="${dir}/xdg" \
+        HYPRLAND_INSTANCE_SIGNATURE=test \
+        FLR_KEYBOARD_CONF="${dir}/keyboard" \
+        HYPRCTL_LOG="${log}" \
+        bash "${repo_root}/bin/flr-config" set reduce_motion 2 >/dev/null 2>&1; then
+        fail_test "flr-config reduce motion range" "2 was accepted"
+    else
+        pass_test "flr-config rejects a non-boolean reduce_motion"
+    fi
+}
+
+# A packaged default and a user copy are different files. The comparison has
+# to report drift, produce diffs, and stage .new copies without ever replacing
+# the original.
+test_config_defaults() {
+    local dir defaults user output rc
+    dir=$(new_case config-defaults)
+    defaults="${dir}/skel"
+    user="${dir}/xdg"
+
+    mkdir -p "${defaults}/hypr" "${defaults}/waybar" "${user}/hypr"
+    printf 'shipped-v2\n' >"${defaults}/hypr/hyprland.lua"
+    printf '%s\n' '-- user layer' >"${defaults}/hypr/local.lua"
+    printf '{ "layer": "top" }\n' >"${defaults}/waybar/config.jsonc"
+    printf 'shipped-v1\n' >"${user}/hypr/hyprland.lua"
+
+    if output=$(
+        FLR_DEFAULT_ROOT="${defaults}" XDG_CONFIG_HOME="${user}" \
+            bash "${repo_root}/bin/flr-config" defaults 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+
+    if [ "${rc}" -ne 0 ]; then
+        fail_test "flr-config defaults status" "exit ${rc}: ${output}"
+    elif ! grep -q 'differs  hypr/hyprland.lua' <<<"${output}"; then
+        fail_test "flr-config defaults status" "drift was not reported: ${output}"
+    elif ! grep -q 'missing  waybar/config.jsonc' <<<"${output}"; then
+        fail_test "flr-config defaults status" "the missing file was not reported"
+    elif grep -q 'local.lua' <<<"${output}"; then
+        fail_test "flr-config defaults status" "the user override file was compared"
+    elif ! grep -q '1 default file(s) differ and 1 are missing' <<<"${output}"; then
+        fail_test "flr-config defaults status" "the summary is wrong: ${output}"
+    else
+        pass_test "flr-config defaults reports drift and missing files"
+    fi
+
+    if output=$(
+        FLR_DEFAULT_ROOT="${defaults}" XDG_CONFIG_HOME="${user}" \
+            bash "${repo_root}/bin/flr-config" defaults diff hypr/hyprland.lua 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+
+    # The packaged side is the first diff label, so its line is removed and the
+    # user's line is added.
+    if [ "${rc}" -ne 0 ] || ! grep -q '^-shipped-v2' <<<"${output}" ||
+        ! grep -q '^+shipped-v1' <<<"${output}"; then
+        fail_test "flr-config defaults diff" "exit ${rc}: ${output}"
+    else
+        pass_test "flr-config defaults diff shows both sides"
+    fi
+
+    if output=$(
+        FLR_DEFAULT_ROOT="${defaults}" XDG_CONFIG_HOME="${user}" \
+            bash "${repo_root}/bin/flr-config" defaults new 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+
+    if [ "${rc}" -ne 0 ]; then
+        fail_test "flr-config defaults new" "exit ${rc}: ${output}"
+    elif [ "$(cat "${user}/hypr/hyprland.lua")" != "shipped-v1" ]; then
+        fail_test "flr-config defaults new" "the original was replaced"
+    elif [ ! -f "${user}/hypr/hyprland.lua.new" ] ||
+        [ "$(cat "${user}/hypr/hyprland.lua.new")" != "shipped-v2" ]; then
+        fail_test "flr-config defaults new" ".new was not staged"
+    elif [ ! -f "${user}/waybar/config.jsonc.new" ]; then
+        fail_test "flr-config defaults new" "the missing file was not staged"
+    else
+        pass_test "flr-config defaults new stages copies and keeps the originals"
+    fi
+
+    printf 'user-edit\n' >"${user}/hypr/hyprland.lua.new"
+    FLR_DEFAULT_ROOT="${defaults}" XDG_CONFIG_HOME="${user}" \
+        bash "${repo_root}/bin/flr-config" defaults new >/dev/null 2>&1 || true
+    if [ "$(cat "${user}/hypr/hyprland.lua.new")" != "user-edit" ]; then
+        fail_test "flr-config defaults new" "an existing .new was overwritten"
+    else
+        pass_test "flr-config defaults new leaves an existing .new alone"
+    fi
+
+    if FLR_DEFAULT_ROOT="${defaults}" XDG_CONFIG_HOME="${user}" \
+        bash "${repo_root}/bin/flr-config" defaults diff ../escape >/dev/null 2>&1; then
+        fail_test "flr-config defaults path guard" "a traversal path was accepted"
+    else
+        pass_test "flr-config defaults rejects a traversal path"
+    fi
+}
+
+# flr-doctor is the first thing a bug report runs through, so its safety
+# properties are tested rather than asserted: the export must be redacted and
+# private, the report must not mutate anything, and a failed unit must appear.
+test_doctor_export_is_redacted() {
+    local dir report mode host
+    dir=$(new_case doctor-export)
+    report="${dir}/report.txt"
+    host="$(uname -n)"
+
+    PATH="${dir}/bin:${PATH}" \
+        USER=alice \
+        HOME="${dir}/home" \
+        XDG_STATE_HOME="${dir}/state" \
+        HYPRLAND_INSTANCE_SIGNATURE=0123456789abcdef0123456789abcdef \
+        bash "${repo_root}/bin/flr-doctor" --offline --export "${report}" \
+        >"${dir}/stdout.txt" 2>&1 || true
+
+    if [[ ! -f "${report}" ]]; then
+        fail_test "flr-doctor export" "no report was written"
+        return
+    fi
+
+    mode=$(stat -c '%a' "${report}")
+    if [[ "${mode}" != "600" ]]; then
+        fail_test "flr-doctor export" "mode is ${mode}, expected 600"
+    elif grep -qF 'alice' "${report}"; then
+        fail_test "flr-doctor export" "the account name survived redaction"
+    elif grep -qF "${host}" "${report}"; then
+        fail_test "flr-doctor export" "the hostname survived redaction"
+    elif ! grep -qF '<host>' "${report}"; then
+        fail_test "flr-doctor export" "no redaction marker in the report"
+    else
+        pass_test "flr-doctor export is redacted and mode 600"
+    fi
+}
+
+test_doctor_is_read_only() {
+    local dir log files
+    dir=$(new_case doctor-readonly)
+    log="${dir}/systemctl.log"
+
+    stub "${dir}/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"${SYSTEMCTL_LOG}"
+exit 1
+STUB
+
+    PATH="${dir}/bin:${PATH}" \
+        HOME="${dir}/home" \
+        XDG_STATE_HOME="${dir}/state" \
+        SYSTEMCTL_LOG="${log}" \
+        bash "${repo_root}/bin/flr-doctor" --offline >/dev/null 2>&1 || true
+
+    files=$(find "${dir}/home" -type f 2>/dev/null | wc -l)
+    if grep -Eq '(^| )(start|stop|restart|reload|enable|disable|mask|set-default)( |$)' \
+        "${log}" 2>/dev/null; then
+        fail_test "flr-doctor read-only" "systemctl was asked to change state"
+    elif [[ "${files}" -ne 0 ]]; then
+        fail_test "flr-doctor read-only" "${files} file(s) appeared in HOME"
+    else
+        pass_test "flr-doctor changes no unit state and writes nothing without --export"
+    fi
+}
+
+test_doctor_reports_failed_units() {
+    local dir output
+    dir=$(new_case doctor-failed)
+
+    stub "${dir}/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+    *--failed*--user* | *--user*--failed*)
+        printf 'app-org.example.service loaded failed failed Example
+'
+        exit 0
+        ;;
+    *--failed*)
+        printf 'sshd.service loaded failed failed OpenSSH server
+'
+        exit 0
+        ;;
+esac
+exit 1
+STUB
+
+    output=$(
+        PATH="${dir}/bin:${PATH}" \
+            HOME="${dir}/home" \
+            XDG_STATE_HOME="${dir}/state" \
+            bash "${repo_root}/bin/flr-doctor" --offline 2>&1 || true
+    )
+
+    if ! printf '%s\n' "${output}" | grep -q 'sshd.service'; then
+        fail_test "flr-doctor failed units" "the failed system unit was not named"
+    elif ! printf '%s\n' "${output}" | grep -q '\[WARN\] Failed system units'; then
+        fail_test "flr-doctor failed units" "no warning tag for the failed unit"
+    elif ! printf '%s\n' "${output}" | grep -q 'app-org.example.service'; then
+        fail_test "flr-doctor failed units" "the failed user unit was not named"
+    else
+        pass_test "flr-doctor names failed system and user units"
+    fi
+}
+
+test_doctor_refuses_overwrite() {
+    local dir report rc
+    dir=$(new_case doctor-overwrite)
+    report="${dir}/report.txt"
+    printf 'keep me\n' >"${report}"
+
+    PATH="${dir}/bin:${PATH}" \
+        HOME="${dir}/home" \
+        XDG_STATE_HOME="${dir}/state" \
+        bash "${repo_root}/bin/flr-doctor" --offline --export "${report}" \
+        >/dev/null 2>&1 || rc=$?
+
+    if [[ "${rc:-0}" -ne 3 ]]; then
+        fail_test "flr-doctor overwrite" "exit was ${rc:-0}, expected 3"
+    elif [[ "$(cat "${report}")" != "keep me" ]]; then
+        fail_test "flr-doctor overwrite" "the existing file was modified"
+    else
+        pass_test "flr-doctor refuses to overwrite an existing export"
+    fi
+}
+
 test_osd_keyboard_backlight
+test_ctl_help_without_fuzzel
 test_ctl_confirmation
 test_ctl_install_gate
 test_power_failure
 test_keys_outside_session
 test_onboard_marker
+test_config_keyboard
+test_config_check
 test_keys_readable_labels
 test_onboard_live
 test_update_snapshot_gate
+test_update_offline
 test_mode_idle_control
+test_config_input
+test_config_defaults
 test_python_helpers
+test_doctor_export_is_redacted
+test_doctor_is_read_only
+test_doctor_reports_failed_units
+test_doctor_refuses_overwrite
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [ "${failed}" -eq 0 ]
