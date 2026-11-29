@@ -441,6 +441,21 @@ def install_commands(source, package):
     return []
 
 
+def network_route():
+    """Whether a default route exists.
+
+    A route is not proof of reachability, but its absence is proof that every
+    install source in this store will fail. Without `ip`, the check stays out
+    of the way rather than blocking an install it cannot judge.
+    """
+    if not available("ip"):
+        return True
+    result = run(["ip", "route", "show", "default"], timeout=3)
+    if result is None or result.returncode != 0:
+        return True
+    return bool((result.stdout or "").strip())
+
+
 def apt_installed(package):
     result = run(["dpkg", "-s", package], timeout=5)
     return result is not None and result.returncode == 0
@@ -686,6 +701,13 @@ class StoreWindow(Adw.ApplicationWindow):
 
     def on_install(self, entry, button):
         if entry["id"] in self.installing:
+            return
+        if not network_route():
+            message = (
+                f"No network route: {entry['title']} needs connectivity to download"
+            )
+            self.flash_status(message)
+            self.toast(message)
             return
         commands = install_commands(entry["source"], entry["package"])
         if not commands:
