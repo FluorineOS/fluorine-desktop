@@ -57,7 +57,7 @@
         "format-wifi": "Wi-Fi",
         "format-ethernet": "Ethernet",
         "format-linked": "Ethernet",
-        "format-disconnected": "Offline",
+        "format-disconnected": "OFFLINE",
         "tooltip-format": "{ifname} via {gwaddr}\nLeft-click: Network settings | Right-click: Toggle Wi-Fi",
         "tooltip-format-wifi": "{essid} {signaldBm} dBm\n{ipaddr}\nLeft-click: Network settings | Right-click: Toggle Wi-Fi",
         "tooltip-format-ethernet": "{ifname}\n{ipaddr}\nLeft-click: Network settings | Right-click: Toggle Wi-Fi",

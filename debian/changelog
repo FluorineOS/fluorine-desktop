@@ -1,3 +1,10 @@
+fluorine-desktop (0.17.3) trixie; urgency=medium
+
+  * Use the explicit OFFLINE label in the network module so the disconnected
+    state remains clear and matches the offline validation.
+
+ -- gowthvm <gowthamgkofficial@gmail.com>  Tue, 01 Dec 2026 22:28:00 +0530
+
 fluorine-desktop (0.17.2) trixie; urgency=medium
 
   * Use the shared UI typeface in Waybar, Fuzzel, and the lock screen so the
