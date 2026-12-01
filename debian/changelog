@@ -1,3 +1,10 @@
+fluorine-desktop (0.17.2) trixie; urgency=medium
+
+  * Use the shared UI typeface in Waybar, Fuzzel, and the lock screen so the
+    panel and key desktop surfaces match the rest of the system.
+
+ -- gowthvm <gowthamgkofficial@gmail.com>  Tue, 01 Dec 2026 22:12:17 +0530
+
 fluorine-desktop (0.17.1) trixie; urgency=medium
 
   * Make each Waybar status icon part of its clickable control, align the
