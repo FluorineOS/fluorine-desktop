@@ -38,6 +38,7 @@ jobs:
             build-essential \
             debhelper \
             dpkg-dev \
+            jq \
             python3 \
             shellcheck
 
