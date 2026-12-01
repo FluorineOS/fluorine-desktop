@@ -51,6 +51,55 @@ test_ctl_help_without_fuzzel() {
     fi
 }
 
+test_ctl_application_launch() {
+    local dir output rc
+    dir=$(new_case ctl-app)
+
+    stub "${dir}/bin/fuzzel" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+cat >"${FUZZEL_MENU:?}"
+printf '%s\n' "${FUZZEL_SELECTION:?}"
+STUB
+
+    stub "${dir}/bin/flr-power" <<'STUB'
+#!/usr/bin/env bash
+printf 'PWR BAL\n'
+STUB
+
+    stub "${dir}/bin/flr-store" <<'STUB'
+#!/usr/bin/env bash
+printf 'started\n' >"${FLR_STORE_LOG:?}"
+STUB
+
+    if output=$(
+        PATH="${dir}/bin:${PATH}" \
+            HOME="${dir}/home" \
+            XDG_STATE_HOME="${dir}/state" \
+            FUZZEL_MENU="${dir}/menu" \
+            FUZZEL_SELECTION="Application Hub  SUPER + S" \
+            FLR_STORE_LOG="${dir}/store.log" \
+            FLUORINE_LIVE_MARKER="${dir}/not-live" \
+            bash "${repo_root}/bin/flr-ctl" 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+
+    if [ "${rc}" -ne 0 ]; then
+        fail_test "flr-ctl application launch" "exit ${rc}: ${output}"
+    elif ! grep -q '^Application Hub' "${dir}/menu"; then
+        fail_test "flr-ctl application launch" "the plain-text launcher row is missing"
+    elif ! python3 -c 'import pathlib, sys; raise SystemExit(1 if b"\0" in pathlib.Path(sys.argv[1]).read_bytes() else 0)' "${dir}/menu"; then
+        fail_test "flr-ctl application launch" "the launcher rows contain NUL bytes"
+    elif ! grep -qx 'started' "${dir}/store.log"; then
+        fail_test "flr-ctl application launch" "the selected application was not started"
+    else
+        pass_test "flr-ctl plain-text selection launches the application"
+    fi
+}
+
 test_ctl_confirmation() {
     local dir output rc
     dir=$(new_case ctl)
@@ -1408,6 +1457,7 @@ test_doctor_refuses_overwrite() {
 
 test_osd_keyboard_backlight
 test_ctl_help_without_fuzzel
+test_ctl_application_launch
 test_ctl_confirmation
 test_ctl_install_gate
 test_power_failure

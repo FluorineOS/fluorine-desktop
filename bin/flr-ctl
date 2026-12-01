@@ -3,19 +3,19 @@ set -euo pipefail
 
 readonly program="flr-ctl"
 readonly prompt="System > "
-# Two columns: the action on the left, its shortcut on the right. Fuzzel runs
-# in JetBrains Mono through fuzzel.ini, so padding to a fixed width lines the
-# hints up down the menu.
-readonly menu_width=36
+# Two plain-text columns keep Fuzzel's returned selection identical to its
+# visible row, so dispatch never depends on a launcher-specific icon protocol.
+readonly menu_width=30
 # The live medium is the only place an installer exists. The marker is
 # overridable so the menu logic can be tested without a live system.
 readonly live_marker="${FLUORINE_LIVE_MARKER:-/run/live}"
 
-# Each row carries the icon Fuzzel should draw beside it. The Rofi extended
-# dmenu protocol appends a NUL, the literal "icon", a unit separator, and the
-# themed icon name; Fuzzel strips that suffix before printing the selection.
 row() {
-    printf '%-*s%s\0icon\x1f%s\n' "${menu_width}" "$1" "$2" "$3"
+    if [ -n "$2" ]; then
+        printf '%-*s  %s\n' "${menu_width}" "$1" "$2"
+    else
+        printf '%s\n' "$1"
+    fi
 }
 
 usage() {
@@ -139,42 +139,42 @@ if profile_label="$(power_profile)"; then
 fi
 
 entries=(
-    "Application Hub|SUPER + S|flr-ctl"
-    "Settings|SUPER + ,|flr-settings"
-    "Screen Reader|Orca|preferences-desktop-accessibility"
-    "Backup State|flr-sync backup|flr-ctl"
-    "Restore Configs|flr-sync --gui|flr-ctl"
-    "View Sync Status|flr-sync status|flr-ctl"
-    "Network Settings||flr-network"
-    "Bluetooth Devices||flr-bluetooth"
-    "Display Layout||flr-display"
-    "Audio Mixer||flr-audio"
-    "Display Shader|SUPER + SHIFT + N|flr-shader"
-    "Wallpaper|SUPER + W|flr-wall"
-    "${power_entry}||flr-power"
-    "Keybinding Cheatsheet|SUPER + /|flr-keys"
-    "System Diagnostics||flr-doctor"
-    "System Monitor||flr-monitor"
-    "Snapshots||flr-snapshot"
-    "Workstation Mode|SUPER + M|flr-mode"
-    "Lock Session|SUPER + L|flr-lock"
-    "Suspend||flr-suspend"
-    "Reboot||flr-reboot"
-    "Shut Down||flr-poweroff"
+    "Application Hub|SUPER + S"
+    "Settings|SUPER + ,"
+    "Screen Reader|Orca"
+    "Backup State|flr-sync backup"
+    "Restore Configs|flr-sync --gui"
+    "View Sync Status|flr-sync status"
+    "Network Settings|"
+    "Bluetooth Devices|"
+    "Display Layout|"
+    "Audio Mixer|"
+    "Display Shader|SUPER + SHIFT + N"
+    "Wallpaper|SUPER + W"
+    "${power_entry}|"
+    "Keybinding Cheatsheet|SUPER + /"
+    "System Diagnostics|"
+    "System Monitor|"
+    "Snapshots|"
+    "Workstation Mode|SUPER + M"
+    "Lock Session|SUPER + L"
+    "Suspend|"
+    "Reboot|"
+    "Shut Down|"
 )
 
 # Keep installation in the menu only where it can work. On an installed system
 # the entry would launch a Calamares that installer-cleanup has removed.
 if [ -d "${live_marker}" ]; then
-    entries=("Install FluorineOS|live medium|flr-install" "${entries[@]}")
+    entries=("Install FluorineOS|live medium" "${entries[@]}")
 fi
 
 menu() {
-    local entry label hint icon
+    local entry label hint
 
     for entry in "${entries[@]}"; do
-        IFS='|' read -r label hint icon <<<"${entry}"
-        row "${label}" "${hint}" "${icon}"
+        IFS='|' read -r label hint <<<"${entry}"
+        row "${label}" "${hint}"
     done
 }
 

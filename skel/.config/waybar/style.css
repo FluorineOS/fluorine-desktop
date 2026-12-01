@@ -3,47 +3,49 @@
     border-radius: 0;
     box-shadow: none;
     font-family: "JetBrains Mono", monospace;
-    font-size: 11pt;
+    font-size: 10pt;
     min-height: 0;
     padding: 0;
 }
 
-/* 32px bar on the raised carbon surface, separated from the desktop by the same
-   1.5px hairline every other panel uses. No transparency and no shadow. */
 window#waybar {
-    background: #0a0d10;
+    background-color: #0a0d10;
     color: #e2e8f0;
     border-bottom: 1.5px solid #1c2229;
 }
 
+#workspaces {
+    margin: 3px 2px;
+    background-color: #000000;
+    border: 1.5px solid #1c2229;
+}
+
 #workspaces button {
+    min-width: 28px;
+    min-height: 30px;
     padding: 0 8px;
-    background: transparent;
+    background-color: transparent;
     color: #6e7681;
-    border: none;
-    border-bottom: 1.5px solid transparent;
-    border-radius: 0;
+    border-bottom: 2px solid transparent;
 }
 
 #workspaces button:hover {
-    background: #2a3812;
+    background-color: #2a3812;
     color: #e2e8f0;
     border-bottom-color: #b4f03a;
 }
 
-/* Lime is a focus signal, never a fill: the active workspace is lime text over
-   a lime underline, not a lime block. */
 #workspaces button.active {
-    background: transparent;
+    background-color: transparent;
     color: #b4f03a;
-    border-bottom: 1.5px solid #b4f03a;
+    border-bottom: 2px solid #b4f03a;
     font-weight: bold;
 }
 
 #workspaces button.urgent {
-    background: transparent;
+    background-color: transparent;
     color: #f85149;
-    border-bottom: 1.5px solid #f85149;
+    border-bottom: 2px solid #f85149;
     font-weight: bold;
 }
 
@@ -52,12 +54,10 @@ window#waybar {
     color: #6e7681;
 }
 
-/* StatusNotifier items share the bar slot rhythm: a 16px icon inside the
-   same hairline as every other module. The icons keep their own colours,
-   because a tray cannot be recoloured without breaking app identity. */
 #tray {
+    margin: 4px 2px;
     padding: 0 8px;
-    border-bottom: 1.5px solid #1c2229;
+    border-left: 1.5px solid #1c2229;
 }
 
 #tray > .passive {
@@ -65,78 +65,53 @@ window#waybar {
 }
 
 #tray > .needs-attention {
-    border-bottom-color: #b4f03a;
+    border-left: 2px solid #b4f03a;
 }
 
-/* Standalone icon modules pair with the native status module that follows
-   them. The SVG is drawn as a CSS background because this Waybar build has
-   no inline icon module keys. */
-#custom-icon-bluetooth,
-#custom-icon-network,
-#custom-icon-audio,
-#custom-icon-battery,
-#custom-icon-clock {
-    min-width: 24px;
-    padding: 0 4px 0 24px;
-    background-color: transparent;
-    background-position: left center;
-    background-repeat: no-repeat;
-    background-size: 16px 16px;
-    border-bottom: 1.5px solid #1c2229;
-}
-
-#custom-icon-bluetooth {
-    background-image: url("/usr/share/icons/Fluorine/scalable/status/flr-bluetooth.svg");
-}
-
-#custom-icon-network {
-    background-image: url("/usr/share/icons/Fluorine/scalable/status/flr-network.svg");
-}
-
-#custom-icon-audio {
-    background-image: url("/usr/share/icons/Fluorine/scalable/status/flr-audio.svg");
-}
-
-#custom-icon-battery {
-    background-image: url("/usr/share/icons/Fluorine/scalable/status/flr-battery.svg");
-}
-
-#custom-icon-clock {
-    background-image: url("/usr/share/icons/Fluorine/scalable/status/flr-clock.svg");
-}
-
-/* Every module is a clickable slot: the resting hairline is the bar's own
-   1.5px rule, and hover raises the fill to #2a3812 and lights the underline
-   lime, so the pointer always knows which control is armed. */
-#pulseaudio,
-#network,
-#battery,
 #clock,
-#bluetooth {
-    padding: 0 8px 0 4px;
-    background-color: transparent;
-    color: #e2e8f0;
-    border-bottom: 1.5px solid #1c2229;
-    transition: background-color 120ms linear, border-color 120ms linear, color 120ms linear;
-}
-
-/* These custom modules carry their icon inside the same slot, so the text
-   keeps the full horizontal padding. */
+#network,
+#bluetooth,
+#pulseaudio,
+#battery,
 #custom-power,
 #custom-mode,
 #custom-system {
-    padding: 0 8px 0 24px;
-    background-color: transparent;
-    background-position: left center;
+    min-height: 30px;
+    margin: 3px 1px;
+    padding: 0 9px 0 30px;
+    background-color: #000000;
+    background-position: 8px center;
     background-repeat: no-repeat;
     background-size: 16px 16px;
     color: #e2e8f0;
-    border-bottom: 1.5px solid #1c2229;
+    border: 1.5px solid #1c2229;
+    border-radius: 2px;
     transition: background-color 120ms linear, border-color 120ms linear, color 120ms linear;
+}
+
+#clock {
+    background-image: url("/usr/share/icons/Fluorine/scalable/status/flr-clock.svg");
+}
+
+#network {
+    background-image: url("/usr/share/icons/Fluorine/scalable/status/flr-network.svg");
+}
+
+#bluetooth {
+    background-image: url("/usr/share/icons/Fluorine/scalable/status/flr-bluetooth.svg");
+}
+
+#pulseaudio {
+    background-image: url("/usr/share/icons/Fluorine/scalable/status/flr-audio.svg");
+}
+
+#battery {
+    background-image: url("/usr/share/icons/Fluorine/scalable/status/flr-battery.svg");
 }
 
 #custom-mode {
     background-image: url("/usr/share/icons/Fluorine/scalable/actions/flr-mode.svg");
+    color: #6e7681;
 }
 
 #custom-system {
@@ -147,17 +122,22 @@ window#waybar {
     background-image: url("/usr/share/icons/Fluorine/scalable/status/flr-power.svg");
 }
 
-#pulseaudio:hover,
-#network:hover,
-#battery:hover,
 #clock:hover,
+#network:hover,
 #bluetooth:hover,
+#pulseaudio:hover,
+#battery:hover,
 #custom-power:hover,
 #custom-mode:hover,
 #custom-system:hover {
     background-color: #2a3812;
-    border-bottom-color: #b4f03a;
+    border-color: #b4f03a;
     color: #e2e8f0;
+}
+
+#clock:active {
+    background-color: #2a3812;
+    border-color: #b4f03a;
 }
 
 #pulseaudio.muted {
@@ -166,13 +146,6 @@ window#waybar {
 
 #network.disconnected {
     color: #f85149;
-}
-
-
-/* The mode badge stays muted so it never competes with the accent, which is
-   reserved for focus and active states. */
-#custom-mode {
-    color: #6e7681;
 }
 
 #custom-mode:active {
@@ -208,7 +181,7 @@ window#waybar {
 }
 
 tooltip {
-    background: #0a0d10;
+    background-color: #0a0d10;
     border: 1.5px solid #1c2229;
     border-radius: 2px;
     box-shadow: none;
@@ -217,4 +190,17 @@ tooltip {
 tooltip label {
     color: #e2e8f0;
     padding: 4px;
+}
+
+calendar {
+    background-color: #0a0d10;
+    color: #e2e8f0;
+}
+
+calendar.header {
+    color: #b4f03a;
+}
+
+calendar.highlight {
+    color: #b4f03a;
 }

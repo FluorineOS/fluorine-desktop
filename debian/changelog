@@ -1,3 +1,13 @@
+fluorine-desktop (0.17.1) trixie; urgency=medium
+
+  * Make each Waybar status icon part of its clickable control, align the
+    controls on a consistent grid, and open the notification center from the
+    clock while keeping its calendar tooltip.
+  * Send plain-text system-menu rows to Fuzzel so the returned selection
+    reliably dispatches its application action.
+
+ -- gowthvm <gowthamgkofficial@gmail.com>  Tue, 01 Dec 2026 21:20:00 +0530
+
 fluorine-desktop (0.17.0) trixie; urgency=medium
 
   * Add a commented Hyprland override template at ~/.config/hypr/local.lua and load it
