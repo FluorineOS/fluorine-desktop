@@ -36,7 +36,7 @@ window#waybar {
     min-height: 28px;
     padding: 0 7px;
     background: transparent;
-    color: #6e7681;
+    color: #8b949e;
     border-bottom: 2px solid transparent;
     transition: background-color 120ms linear, color 120ms linear;
 }
@@ -63,7 +63,7 @@ window#waybar {
 
 #window {
     padding: 0 10px;
-    color: #6e7681;
+    color: #8b949e;
 }
 
 #tray {
@@ -125,7 +125,7 @@ window#waybar {
 
 #custom-mode {
     background-image: url("/usr/share/icons/Fluorine/scalable/actions/flr-mode.svg");
-    color: #6e7681;
+    color: #8b949e;
 }
 
 #custom-system {
@@ -175,7 +175,7 @@ window#waybar {
 }
 
 #pulseaudio.muted {
-    color: #6e7681;
+    color: #8b949e;
 }
 
 #network.disconnected {
@@ -189,7 +189,7 @@ window#waybar {
 #bluetooth.disabled,
 #bluetooth.off,
 #custom-power.unavailable {
-    color: #6e7681;
+    color: #8b949e;
 }
 
 #bluetooth.connected,
@@ -198,7 +198,7 @@ window#waybar {
 }
 
 #custom-power.power-saver {
-    color: #6e7681;
+    color: #8b949e;
 }
 
 #battery.warning {

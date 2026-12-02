@@ -104,7 +104,7 @@ headerbar windowtitle {
     border-left: 2px solid transparent;
     border-radius: 0;
     padding: 8px 10px;
-    color: #6e7681;
+    color: #8b949e;
 }
 
 .nav-list row:hover {
@@ -136,12 +136,12 @@ headerbar windowtitle {
     font-family: "JetBrains Mono", monospace;
     font-size: 11px;
     letter-spacing: 0.08em;
-    color: #6e7681;
+    color: #8b949e;
 }
 
 .panel-note {
     font-size: 13px;
-    color: #6e7681;
+    color: #8b949e;
 }
 
 .row {
@@ -155,7 +155,7 @@ headerbar windowtitle {
 
 .row-sub {
     font-size: 13px;
-    color: #6e7681;
+    color: #8b949e;
 }
 
 .value {
@@ -196,7 +196,7 @@ button.action:hover {
 button:disabled {
     background: #000000;
     border-color: #1c2229;
-    color: #6e7681;
+    color: #8b949e;
 }
 
 .status-pill {
@@ -300,7 +300,7 @@ scale > trough > slider {
 }
 
 .wall-button:hover {
-    border-color: #6e7681;
+    border-color: #8b949e;
 }
 
 .wall-button.selected {
@@ -310,7 +310,7 @@ scale > trough > slider {
 .wall-name {
     font-family: "JetBrains Mono", monospace;
     font-size: 11px;
-    color: #6e7681;
+    color: #8b949e;
 }
 
 .wall-button.selected .wall-name {
@@ -350,7 +350,7 @@ scale:disabled,
 .wall-button:disabled {
     background: #000000;
     border-color: #1c2229;
-    color: #6e7681;
+    color: #8b949e;
 }
 
 scrolledwindow.view-frame {

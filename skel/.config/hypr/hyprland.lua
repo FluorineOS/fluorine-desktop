@@ -10,7 +10,7 @@
 --   primary accent    #b4f03a
 --   selection         #2a3812
 --   foreground        #e2e8f0
---   muted text        #6e7681
+--   muted text        #8b949e
 --
 -- Hyprland parses colors as rgba(RRGGBBAA), so each CSS-style token above
 -- maps directly: #b4f03aff becomes rgba(b4f03aff).
