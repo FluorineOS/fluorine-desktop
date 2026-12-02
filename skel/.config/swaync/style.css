@@ -108,8 +108,8 @@
 }
 
 .body {
-    color: @flr_muted;
-    font-size: 10pt;
+    color: @flr_text;
+    font-size: 11pt;
 }
 
 .time {
@@ -155,7 +155,7 @@
 
 .widget-dnd > switch {
     background: @flr_hairline;
-    border: 1.5px solid @flr_hairline;
+    border: 1.5px solid @flr_muted;
     border-radius: 0;
     min-width: 38px;
     min-height: 20px;
@@ -167,11 +167,36 @@
 }
 
 .widget-dnd > switch > slider {
-    background: @flr_canvas;
+    background: @flr_text;
     border: none;
     border-radius: 0;
     min-width: 16px;
     min-height: 16px;
+}
+
+.widget-dnd > switch:checked > slider {
+    background: @flr_accent_ink;
+}
+
+/* SwayNC is a layer surface and is routinely open without keyboard focus.
+ * Adwaita dims `:backdrop` children, which made the panel title, Clear all
+ * action and DND control read as disabled. The panel is interactive whenever
+ * it is visible, so its open state keeps the full text palette. */
+.control-center:backdrop,
+.control-center:backdrop .widget-title,
+.control-center:backdrop .widget-dnd,
+.control-center:backdrop .notification {
+    opacity: 1;
+}
+
+.control-center:backdrop .widget-title,
+.control-center:backdrop .widget-dnd,
+.control-center:backdrop .summary {
+    color: @flr_text;
+}
+
+.control-center:backdrop .widget-title button {
+    color: @flr_accent;
 }
 
 .widget-mpris {

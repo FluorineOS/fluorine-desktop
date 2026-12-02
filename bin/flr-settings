@@ -642,7 +642,7 @@ class SettingsWindow(Adw.ApplicationWindow):
         super().__init__(**kwargs)
         self.set_title("FluorineOS Settings")
         self.set_icon_name("flr-settings")
-        self.set_default_size(880, 600)
+        self.set_default_size(880, 700)
         self.set_size_request(720, 520)
         self.updating = False
 

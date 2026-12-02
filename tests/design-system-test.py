@@ -136,6 +136,12 @@ def check_notifications() -> None:
     check("border-radius: 0;" in style, "swaync: corners are not square")
     check(".notification.low .summary" in style,
           "swaync: low urgency styles the wrong label")
+    check(re.search(r"\.control-center:backdrop[^{]*\{[^}]*opacity:\s*1;", style),
+          "swaync: the open panel still inherits backdrop dimming")
+    check(re.search(r"\.widget-dnd > switch > slider \{[^}]*background: @flr_text;", style),
+          "swaync: the DND switch thumb is not visible when off")
+    check(re.search(r"\.body \{[^}]*color: @flr_text;", style),
+          "swaync: notification body text is not readable")
 
 
 def check_token_layer() -> None:
@@ -231,7 +237,7 @@ def check_apps() -> None:
 
 def check_window_sizes() -> None:
     expected = {
-        "fluorine-settings": (880, 600),
+        "fluorine-settings": (880, 700),
         "fluorine-store": (980, 680),
         "fluorine-sync": (920, 620),
     }

@@ -1,3 +1,12 @@
+fluorine-desktop (0.18.4) trixie; urgency=medium
+
+  * Keep the open notification panel out of the dim backdrop palette and make
+    its body text and Do Not Disturb thumb readable in both states.
+  * Grow the Settings window to 880x700 so the Appearance page fits without
+    clipping the wallpaper footer.
+
+ -- gowthvm <gowthamgkofficial@gmail.com>  Tue, 02 Dec 2026 21:00:00 +0000
+
 fluorine-desktop (0.18.3) trixie; urgency=medium
 
   * Strip CR from installed scripts at package time and reject CR bytes in
