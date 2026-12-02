@@ -1,9 +1,21 @@
+/* FluorineOS Waybar theme.
+ *
+ * One carbon strip, one hairline, no boxes. Every control is a flat 30px-high
+ * region with a 16px glyph in a fixed 8px gutter and an 8px gap before its
+ * label, so icons line up from the workspaces to the power control. Lime is
+ * reserved for state: the active workspace, a notification, and the connected
+ * or charging labels. Hover is a moss fill, never an outline.
+ *
+ * Geometry: bar 38px; control 30px + 4px top and bottom margin; glyph 16px at
+ * x=8; label at x=32; 10px trailing padding.
+ */
+
 * {
     border: none;
     border-radius: 0;
     box-shadow: none;
     font-family: "Space Grotesk", sans-serif;
-    font-size: 10pt;
+    font-size: 11pt;
     min-height: 0;
     padding: 0;
 }
@@ -15,47 +27,47 @@ window#waybar {
 }
 
 #workspaces {
-    margin: 3px 2px;
-    background-color: #000000;
-    border: 1.5px solid #1c2229;
+    margin: 4px 6px 4px 0;
+    background: transparent;
 }
 
 #workspaces button {
-    min-width: 28px;
-    min-height: 30px;
-    padding: 0 8px;
-    background-color: transparent;
+    min-width: 26px;
+    min-height: 28px;
+    padding: 0 7px;
+    background: transparent;
     color: #6e7681;
     border-bottom: 2px solid transparent;
+    transition: background-color 120ms linear, color 120ms linear;
 }
 
 #workspaces button:hover {
     background-color: #2a3812;
     color: #e2e8f0;
-    border-bottom-color: #b4f03a;
+    border-bottom-color: transparent;
 }
 
 #workspaces button.active {
     background-color: transparent;
     color: #b4f03a;
     border-bottom: 2px solid #b4f03a;
-    font-weight: bold;
+    font-weight: 600;
 }
 
 #workspaces button.urgent {
     background-color: transparent;
     color: #f85149;
     border-bottom: 2px solid #f85149;
-    font-weight: bold;
+    font-weight: 600;
 }
 
 #window {
-    padding: 0 8px;
+    padding: 0 10px;
     color: #6e7681;
 }
 
 #tray {
-    margin: 4px 2px;
+    margin: 0 0 0 8px;
     padding: 0 8px;
     border-left: 1.5px solid #1c2229;
 }
@@ -77,19 +89,21 @@ window#waybar {
 #custom-mode,
 #custom-system {
     min-height: 30px;
-    margin: 3px 1px;
-    padding: 0 9px 0 30px;
-    background-color: #000000;
+    margin: 4px 0;
+    padding: 0 10px 0 32px;
+    background-color: transparent;
     background-position: 8px center;
     background-repeat: no-repeat;
     background-size: 16px 16px;
     color: #e2e8f0;
-    border: 1.5px solid #1c2229;
-    border-radius: 2px;
-    transition: background-color 120ms linear, border-color 120ms linear, color 120ms linear;
+    transition: background-color 120ms linear, color 120ms linear;
 }
 
+/* Clock: the first status item. It is deliberately not centred: with a full
+   status cluster a centred clock collided with it at 1440px, and a bar that
+   overlaps itself is worse than one that is off-centre. */
 #clock {
+    margin-left: 4px;
     background-image: url("/usr/share/icons/Fluorine/scalable/status/flr-clock.svg");
 }
 
@@ -122,6 +136,27 @@ window#waybar {
     background-image: url("/usr/share/icons/Fluorine/scalable/status/flr-power.svg");
 }
 
+/* A persistent bell keeps notification history discoverable, and a lime dot
+   appears only while unread notifications exist. The count comes from
+   swaync-client -swb; an empty icon means none, so the dot adds no width. */
+#custom-notification {
+    min-height: 30px;
+    margin: 4px 0;
+    padding: 0 10px 0 32px;
+    background-color: transparent;
+    background-image: url("/usr/share/icons/Fluorine/scalable/status/notifications.svg");
+    background-position: 8px center;
+    background-repeat: no-repeat;
+    background-size: 16px 16px;
+    color: #b4f03a;
+    font-family: "JetBrains Mono", monospace;
+}
+
+#custom-notification.dnd-none,
+#custom-notification.dnd-inhibited-none {
+    opacity: 0.65;
+}
+
 #clock:hover,
 #network:hover,
 #bluetooth:hover,
@@ -129,15 +164,14 @@ window#waybar {
 #battery:hover,
 #custom-power:hover,
 #custom-mode:hover,
-#custom-system:hover {
+#custom-system:hover,
+#custom-notification:hover {
     background-color: #2a3812;
-    border-color: #b4f03a;
     color: #e2e8f0;
 }
 
 #clock:active {
     background-color: #2a3812;
-    border-color: #b4f03a;
 }
 
 #pulseaudio.muted {
@@ -183,13 +217,13 @@ window#waybar {
 tooltip {
     background-color: #0a0d10;
     border: 1.5px solid #1c2229;
-    border-radius: 2px;
+    border-radius: 0;
     box-shadow: none;
 }
 
 tooltip label {
     color: #e2e8f0;
-    padding: 4px;
+    padding: 6px 8px;
 }
 
 calendar {

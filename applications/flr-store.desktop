@@ -1,10 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=FluorineOS Store
+GenericName=Application hub
 Comment=Curated application hub for developer tools, browsers, and media
 Exec=flr-store
-Icon=flr-ctl
+Icon=flr-store
 Terminal=false
-Categories=Settings;PackageManager;
+StartupNotify=true
+Categories=Utility;PackageManager;
 Keywords=store;apps;install;software;development;browse;media;
 StartupWMClass=org.fluorineos.Store

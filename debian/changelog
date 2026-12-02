@@ -1,3 +1,30 @@
+fluorine-desktop (0.18.0) trixie; urgency=medium
+
+  * Rebuild the Waybar layout on one flat 38px grid: 30px controls, 16px
+    monochrome status glyphs, 4px spacing, a single 11pt type scale, and the
+    tray immediately before power.
+  * Move the clock to the head of the status cluster. The centred clock
+    overlapped the status modules at 1440px; the cluster now stays readable
+    from 1280px up. The clock still opens notifications and keeps its calendar
+    tooltip.
+  * Add a persistent notification bell with a lime unread dot, a left-click
+    panel action, and a right-click Do Not Disturb toggle.
+  * Give SwayNotificationCenter a shipped layout: 360px square carbon panel,
+    6px screen inset, 32px icons, consistent urgency edges, and 11pt type.
+  * Rebuild the Fuzzel launcher around the same tokens: square 2px frame, 8px
+    padding, 24px icons, 10 rows, and the Apps prompt.
+  * Normalise the Store, Settings, and Sync interfaces on one shared CSS block
+    and type scale; use symbolic icons in the Store sidebar and let installed
+    applications open tiled like every other launcher.
+  * Set window icons and align default window sizes with the compositor rules
+    for Settings, Store, Sync, the audio mixer, Bluetooth, and display layout.
+  * Correct Store, Settings, and Sync desktop entries (icons, generic names,
+    startup notification, categories).
+  * Add design-system contract tests for the panel, launcher, notifications,
+    application type scale, window sizes, and icon references.
+
+ -- gowthvm <gowthamgkofficial@gmail.com>  Wed, 02 Dec 2026 12:00:00 +0530
+
 fluorine-desktop (0.17.3) trixie; urgency=medium
 
   * Use the explicit OFFLINE label in the network module so the disconnected

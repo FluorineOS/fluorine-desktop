@@ -25,24 +25,31 @@ from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk
 
 APP_ID = "org.fluorineos.Store"
 
-CSS = """
+CSS = """/* FluorineOS design system, shared by flr-store, flr-settings, and flr-sync.
+ *
+ * Base type 15px (GTK's 11pt), secondary 13px, mono labels 12px, micro labels
+ * 11px. Surfaces are carbon #0a0d10 on the #000000 canvas with one 1.5px
+ * hairline and square corners. Spacing is 4/8/12/16; rows are 8px, panels 12px
+ * by 16px, pages 16px. Lime is used for selection, focus, and primary actions
+ * only. Each utility ships its own copy so it can run as a single file.
+ */
 window {
     background-color: #000000;
     color: #e2e8f0;
     font-family: "Space Grotesk", sans-serif;
-    font-size: 13px;
+    font-size: 15px;
 }
 
 headerbar {
     background: #0a0d10;
     border-bottom: 1.5px solid #1c2229;
     box-shadow: none;
-    min-height: 46px;
+    min-height: 48px;
 }
 
 headerbar windowtitle {
     font-family: "JetBrains Mono", monospace;
-    font-size: 12px;
+    font-size: 13px;
     color: #e2e8f0;
 }
 
@@ -59,19 +66,20 @@ headerbar windowtitle {
 .nav-list row {
     background: #000000;
     border: 1.5px solid #1c2229;
+    border-left: 2px solid transparent;
     border-radius: 0;
-    padding: 7px 9px;
+    padding: 8px 10px;
     color: #6e7681;
 }
 
 .nav-list row:hover {
-    border-color: #b4f03a;
+    background: #2a3812;
     color: #e2e8f0;
 }
 
 .nav-list row:selected {
     background: #2a3812;
-    border-color: #b4f03a;
+    border-left-color: #b4f03a;
 }
 
 .nav-list row:selected label,
@@ -86,37 +94,38 @@ headerbar windowtitle {
 .panel {
     background: #0a0d10;
     border: 1.5px solid #1c2229;
-    padding: 12px 14px;
+    padding: 12px 16px;
 }
 
 .panel-title {
     font-family: "JetBrains Mono", monospace;
-    font-size: 10px;
+    font-size: 11px;
+    letter-spacing: 0.08em;
     color: #6e7681;
 }
 
 .panel-note {
-    font-size: 11px;
+    font-size: 13px;
     color: #6e7681;
 }
 
 .row {
-    padding: 7px 0;
+    padding: 8px 0;
 }
 
 .row-title {
-    font-size: 13px;
+    font-size: 15px;
     color: #e2e8f0;
 }
 
 .row-sub {
-    font-size: 11px;
+    font-size: 13px;
     color: #6e7681;
 }
 
 .value {
     font-family: "JetBrains Mono", monospace;
-    font-size: 10px;
+    font-size: 12px;
     color: #b4f03a;
 }
 
@@ -124,15 +133,17 @@ button {
     background: #0a0d10;
     border: 1.5px solid #1c2229;
     border-radius: 0;
-    padding: 6px 11px;
+    padding: 6px 12px;
+    min-height: 22px;
     color: #e2e8f0;
     box-shadow: none;
     text-shadow: none;
 }
 
 button:hover {
+    background: #2a3812;
     border-color: #b4f03a;
-    color: #b4f03a;
+    color: #e2e8f0;
 }
 
 button.action {
@@ -155,24 +166,32 @@ button:disabled {
 
 .status-pill {
     font-family: "JetBrains Mono", monospace;
-    font-size: 10px;
+    font-size: 11px;
     color: #b4f03a;
     background: #0a0d10;
     border: 1.5px solid #b4f03a;
-    padding: 3px 8px;
+    padding: 4px 8px;
     margin: 0 6px;
 }
 
 button:focus-visible,
 .nav-list row:focus-visible {
-    outline: 1.5px solid #b4f03a;
+    outline: 2px solid #b4f03a;
     outline-offset: 1px;
 }
 
 button:active,
 .nav-list row:active {
     background: #2a3812;
-    border-color: #b4f03a;
+    border-color: #1c2229;
+    color: #e2e8f0;
+}
+
+textview {
+    background: #000000;
+    color: #e2e8f0;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 12px;
 }
 """
 
@@ -180,7 +199,7 @@ CATEGORIES = (
     {
         "id": "development",
         "title": "Development",
-        "icon": "flr-ctl",
+        "icon": "flr-dev",
         "note": "Verified developer tools from Debian 13 and the flr-box container.",
         "entries": (
             {
@@ -394,16 +413,13 @@ def os_release(field):
     return "unknown"
 
 
-def hyprland_running():
-    return bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")) and available("hyprctl")
+def launch_app(command):
+    """Open an installed application as a normal tiled window.
 
-
-def launch_float(command, width=980, height=660):
-    """Open a tool as a floating, centred window when Hyprland is running."""
-    if hyprland_running():
-        rule = f"[float;size {width} {height};center] {command}"
-        result = run(["hyprctl", "dispatch", "exec", rule], timeout=8)
-        return result is not None and result.returncode == 0
+    A program installed from the hub must open the same way it does from the
+    launcher or the file manager. Forcing a float here was why the same
+    application appeared at 980x660 from the Store and tiled from Fuzzel.
+    """
     try:
         subprocess.Popen(command.split(), start_new_session=True)
         return True
@@ -484,7 +500,8 @@ class StoreWindow(Adw.ApplicationWindow):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.set_title("FluorineOS Store")
-        self.set_default_size(980, 640)
+        self.set_icon_name("flr-store")
+        self.set_default_size(980, 680)
         self.set_size_request(720, 520)
         self.installed = {}
         self.installing = set()
@@ -615,7 +632,9 @@ class StoreWindow(Adw.ApplicationWindow):
             row = Gtk.ListBoxRow()
             row.page_name = category["id"]
             box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            image = Gtk.Image.new_from_icon_name(category["icon"])
+            # Symbolic variants let the row state (muted, selected) recolor
+            # the glyph, the same way the Settings sidebar does.
+            image = Gtk.Image.new_from_icon_name(category["icon"] + "-symbolic")
             image.set_pixel_size(16)
             label = Gtk.Label(label=category["title"], xalign=0)
             box.append(image)
@@ -793,7 +812,7 @@ class StoreWindow(Adw.ApplicationWindow):
         command = entry.get("command")
         if not command:
             return
-        launched = launch_float(command, width=980, height=660)
+        launched = launch_app(command)
         if launched:
             self.toast(f"Launching {entry['title']}")
         else:

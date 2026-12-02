@@ -57,15 +57,20 @@ esac
 
 command -v fuzzel >/dev/null 2>&1 || die "fuzzel is required but was not found"
 
-# Launch a graphical control panel as a floating, centred window. The inline
-# rule only applies inside a Hyprland session; elsewhere the window opens
-# normally.
+# Launch a graphical control panel as a floating, centred window. The size
+# matches the compositor window rule for that application, so the same tool
+# opens at one size from the menu and from Settings. The inline rule only
+# applies inside a Hyprland session; elsewhere the window opens normally.
 launch_gui() {
+    local app=$1
+    local width=${2:-960}
+    local height=${3:-640}
+
     if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
-        exec hyprctl dispatch exec "[float;size 980 700;center] $1"
+        exec hyprctl dispatch exec "[float;size ${width} ${height};center] ${app}"
     fi
 
-    exec "$1"
+    exec "${app}"
 }
 
 launch_tui() {
@@ -112,7 +117,7 @@ audio_menu() {
     fi
 
     if command -v pavucontrol >/dev/null 2>&1; then
-        launch_gui pavucontrol
+        launch_gui pavucontrol 760 560
     fi
 
     die "no audio mixer is installed"
@@ -198,7 +203,7 @@ case "${selection}" in
         ;;
     "Screen Reader"*)
         if command -v orca >/dev/null 2>&1; then
-            launch_gui orca
+            launch_gui orca 960 640
         fi
         die "orca is not installed"
         ;;
@@ -212,7 +217,7 @@ case "${selection}" in
         exec flr-bt
         ;;
     "Display Layout"*)
-        launch_gui wdisplays
+        launch_gui wdisplays 960 620
         ;;
     "Audio Mixer"*)
         audio_menu

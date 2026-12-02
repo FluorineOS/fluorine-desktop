@@ -60,24 +60,31 @@ CONFIG_DEFAULTS = {
 }
 FLOAT_KEYS = {"pointer_speed"}
 
-CSS = """
+CSS = """/* FluorineOS design system, shared by flr-store, flr-settings, and flr-sync.
+ *
+ * Base type 15px (GTK's 11pt), secondary 13px, mono labels 12px, micro labels
+ * 11px. Surfaces are carbon #0a0d10 on the #000000 canvas with one 1.5px
+ * hairline and square corners. Spacing is 4/8/12/16; rows are 8px, panels 12px
+ * by 16px, pages 16px. Lime is used for selection, focus, and primary actions
+ * only. Each utility ships its own copy so it can run as a single file.
+ */
 window {
     background-color: #000000;
     color: #e2e8f0;
     font-family: "Space Grotesk", sans-serif;
-    font-size: 13px;
+    font-size: 15px;
 }
 
 headerbar {
     background: #0a0d10;
     border-bottom: 1.5px solid #1c2229;
     box-shadow: none;
-    min-height: 46px;
+    min-height: 48px;
 }
 
 headerbar windowtitle {
     font-family: "JetBrains Mono", monospace;
-    font-size: 12px;
+    font-size: 13px;
     color: #e2e8f0;
 }
 
@@ -94,19 +101,20 @@ headerbar windowtitle {
 .nav-list row {
     background: #000000;
     border: 1.5px solid #1c2229;
+    border-left: 2px solid transparent;
     border-radius: 0;
-    padding: 7px 9px;
+    padding: 8px 10px;
     color: #6e7681;
 }
 
 .nav-list row:hover {
-    border-color: #b4f03a;
+    background: #2a3812;
     color: #e2e8f0;
 }
 
 .nav-list row:selected {
     background: #2a3812;
-    border-color: #b4f03a;
+    border-left-color: #b4f03a;
 }
 
 .nav-list row:selected label,
@@ -121,37 +129,38 @@ headerbar windowtitle {
 .panel {
     background: #0a0d10;
     border: 1.5px solid #1c2229;
-    padding: 12px 14px;
+    padding: 12px 16px;
 }
 
 .panel-title {
     font-family: "JetBrains Mono", monospace;
-    font-size: 10px;
+    font-size: 11px;
+    letter-spacing: 0.08em;
     color: #6e7681;
 }
 
 .panel-note {
-    font-size: 11px;
+    font-size: 13px;
     color: #6e7681;
 }
 
 .row {
-    padding: 7px 0;
+    padding: 8px 0;
 }
 
 .row-title {
-    font-size: 13px;
+    font-size: 15px;
     color: #e2e8f0;
 }
 
 .row-sub {
-    font-size: 11px;
+    font-size: 13px;
     color: #6e7681;
 }
 
 .value {
     font-family: "JetBrains Mono", monospace;
-    font-size: 11px;
+    font-size: 12px;
     color: #b4f03a;
 }
 
@@ -159,15 +168,17 @@ button {
     background: #0a0d10;
     border: 1.5px solid #1c2229;
     border-radius: 0;
-    padding: 6px 11px;
+    padding: 6px 12px;
+    min-height: 22px;
     color: #e2e8f0;
     box-shadow: none;
     text-shadow: none;
 }
 
 button:hover {
+    background: #2a3812;
     border-color: #b4f03a;
-    color: #b4f03a;
+    color: #e2e8f0;
 }
 
 button.action {
@@ -180,6 +191,42 @@ button.action:hover {
     background: #b4f03a;
     border-color: #e2e8f0;
     color: #000000;
+}
+
+button:disabled {
+    background: #000000;
+    border-color: #1c2229;
+    color: #6e7681;
+}
+
+.status-pill {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11px;
+    color: #b4f03a;
+    background: #0a0d10;
+    border: 1.5px solid #b4f03a;
+    padding: 4px 8px;
+    margin: 0 6px;
+}
+
+button:focus-visible,
+.nav-list row:focus-visible {
+    outline: 2px solid #b4f03a;
+    outline-offset: 1px;
+}
+
+button:active,
+.nav-list row:active {
+    background: #2a3812;
+    border-color: #1c2229;
+    color: #e2e8f0;
+}
+
+textview {
+    background: #000000;
+    color: #e2e8f0;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 12px;
 }
 
 button.mode {
@@ -196,8 +243,8 @@ dropdown > button {
     background: #0a0d10;
     border: 1.5px solid #1c2229;
     border-radius: 0;
-    padding: 5px 10px;
-    min-height: 20px;
+    padding: 6px 10px;
+    min-height: 22px;
 }
 
 dropdown > button:hover {
@@ -262,7 +309,7 @@ scale > trough > slider {
 
 .wall-name {
     font-family: "JetBrains Mono", monospace;
-    font-size: 10px;
+    font-size: 11px;
     color: #6e7681;
 }
 
@@ -270,17 +317,13 @@ scale > trough > slider {
     color: #b4f03a;
 }
 
-/* Interactive surfaces: a keyboard focus ring and a press state. The pointer
-   cursor is set per widget in code because GTK 4 has no CSS cursor property.
-   The ring is drawn outside the border so the resting 1.5px hairline geometry
-   never moves between states. */
 button:focus-visible,
 dropdown > button:focus-visible,
 switch:focus-visible,
 scale:focus-visible,
 .nav-list row:focus-visible,
 .wall-button:focus-visible {
-    outline: 1.5px solid #b4f03a;
+    outline: 2px solid #b4f03a;
     outline-offset: 1px;
 }
 
@@ -289,18 +332,16 @@ dropdown > button:active,
 .nav-list row:active,
 .wall-button:active {
     background: #2a3812;
-    border-color: #b4f03a;
+    border-color: #1c2229;
 }
 
 button.action:active,
 button.mode:checked:active {
     background: #2a3812;
-    border-color: #b4f03a;
+    border-color: #1c2229;
     color: #e2e8f0;
 }
 
-/* Unavailable hardware: the control stays in place with muted colors, so the
-   section still shows what it would do on a machine that has the device. */
 button:disabled,
 dropdown > button:disabled,
 switch:disabled,
@@ -310,23 +351,6 @@ scale:disabled,
     background: #000000;
     border-color: #1c2229;
     color: #6e7681;
-}
-
-.status-pill {
-    font-family: "JetBrains Mono", monospace;
-    font-size: 10px;
-    color: #b4f03a;
-    background: #0a0d10;
-    border: 1.5px solid #b4f03a;
-    padding: 3px 8px;
-    margin: 0 6px;
-}
-
-textview {
-    background: #000000;
-    color: #e2e8f0;
-    font-family: "JetBrains Mono", monospace;
-    font-size: 11px;
 }
 
 scrolledwindow.view-frame {
@@ -497,7 +521,7 @@ def current_wallpaper():
     try:
         return Path(WALL_STATE.read_text(encoding="utf-8").strip())
     except OSError:
-        return SYSTEM_WALL_DIR / "fluorine-grid.png"
+        return SYSTEM_WALL_DIR / "wall1.png"
 
 
 def current_shader():
@@ -572,6 +596,7 @@ class SettingsWindow(Adw.ApplicationWindow):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.set_title("FluorineOS Settings")
+        self.set_icon_name("flr-settings")
         self.set_default_size(880, 600)
         self.set_size_request(720, 520)
         self.updating = False
@@ -763,11 +788,11 @@ class SettingsWindow(Adw.ApplicationWindow):
             ("input", "Input", "input-keyboard-symbolic"),
             ("accessibility", "Accessibility", "preferences-desktop-accessibility-symbolic"),
             ("displays", "Displays", "flr-display-symbolic"),
-            ("network", "Network and Bluetooth", "flr-network-symbolic"),
+            ("network", "Connectivity", "flr-network-symbolic"),
             ("audio", "Audio", "flr-audio-symbolic"),
             ("notifications", "Notifications", "preferences-system-notifications-symbolic"),
             ("power", "Power", "flr-battery-symbolic"),
-            ("system", "System and Snapshots", "flr-monitor-symbolic"),
+            ("system", "System", "flr-monitor-symbolic"),
         ]
 
         for name, title, icon_name in sections:
@@ -1354,7 +1379,7 @@ class SettingsWindow(Adw.ApplicationWindow):
         if not available("orca"):
             self.toast("orca is not installed")
             return
-        if not launch_float("orca", 900, 700):
+        if not launch_float("orca", 960, 640):
             self.toast("Could not start Orca")
 
     def build_displays(self):
@@ -1451,7 +1476,7 @@ class SettingsWindow(Adw.ApplicationWindow):
         if not available("wdisplays"):
             self.toast("wdisplays is not installed")
             return
-        launch_float("wdisplays", 900, 560)
+        launch_float("wdisplays", 960, 620)
 
     def build_network(self):
         page = self.page("network")
@@ -1556,7 +1581,7 @@ class SettingsWindow(Adw.ApplicationWindow):
             launch_terminal("bluetui")
             return
         if available("blueman-manager"):
-            launch_float("blueman-manager", 900, 620)
+            launch_float("blueman-manager", 960, 680)
             return
         if available("bluetoothctl"):
             launch_terminal("bluetoothctl")
@@ -1631,7 +1656,7 @@ class SettingsWindow(Adw.ApplicationWindow):
         if not available("pavucontrol"):
             self.toast("pavucontrol is not installed")
             return
-        launch_float("pavucontrol", 900, 620)
+        launch_float("pavucontrol", 760, 560)
 
     def audio_state(self, kind):
         if not available("wpctl"):

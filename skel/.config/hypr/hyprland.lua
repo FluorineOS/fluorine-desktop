@@ -1,4 +1,4 @@
--- FluorineOS 0.1.1 Hyprland configuration.
+-- FluorineOS Hyprland configuration.
 --
 -- Native Hyprland 0.55+ Lua API. Deprecated hyprlang directives and removed
 -- 0.54 options are not used anywhere in this file.
@@ -40,9 +40,8 @@ hl.config({
     },
 
     decoration = {
-        -- Square corners. The design system allows at most a 2px radius, and
-        -- the compositor is the reference every panel matches, so it sits at
-        -- zero rather than at the limit.
+        -- Square corners. The compositor is the reference every shell surface
+        -- matches, so the whole desktop uses one geometry: no rounding.
         rounding         = 0,
         active_opacity   = 1.0,
         inactive_opacity = 1.0,
@@ -287,7 +286,7 @@ hl.window_rule({
     match  = { class = "^(org[.]fluorineos[.]Store|flr-store)$" },
     float  = true,
     center = true,
-    size   = { 1040, 700 },
+    size   = { 980, 680 },
 })
 
 hl.window_rule({
@@ -314,6 +313,14 @@ hl.window_rule({
     float  = true,
     center = true,
     size   = { 960, 680 },
+})
+
+hl.window_rule({
+    name   = "fluorine-display-layout",
+    match  = { class = "^(?i)wdisplays$" },
+    float  = true,
+    center = true,
+    size   = { 960, 620 },
 })
 
 ---------------------

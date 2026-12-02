@@ -27,41 +27,177 @@ from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 APP_ID = "org.fluorineos.Sync"
 FLR_SYNC_VERSION = "0.15.1"
 
-CSS = """
+CSS = """/* FluorineOS design system, shared by flr-store, flr-settings, and flr-sync.
+ *
+ * Base type 15px (GTK's 11pt), secondary 13px, mono labels 12px, micro labels
+ * 11px. Surfaces are carbon #0a0d10 on the #000000 canvas with one 1.5px
+ * hairline and square corners. Spacing is 4/8/12/16; rows are 8px, panels 12px
+ * by 16px, pages 16px. Lime is used for selection, focus, and primary actions
+ * only. Each utility ships its own copy so it can run as a single file.
+ */
 window {
     background-color: #000000;
     color: #e2e8f0;
     font-family: "Space Grotesk", sans-serif;
-    font-size: 13px;
+    font-size: 15px;
 }
 
 headerbar {
     background: #0a0d10;
     border-bottom: 1.5px solid #1c2229;
     box-shadow: none;
-    min-height: 46px;
+    min-height: 48px;
 }
 
 headerbar windowtitle {
     font-family: "JetBrains Mono", monospace;
-    font-size: 12px;
+    font-size: 13px;
     color: #e2e8f0;
+}
+
+.nav-pane {
+    background: #0a0d10;
+    border-right: 1.5px solid #1c2229;
+}
+
+.nav-list {
+    background: #000000;
+    margin: 8px;
+}
+
+.nav-list row {
+    background: #000000;
+    border: 1.5px solid #1c2229;
+    border-left: 2px solid transparent;
+    border-radius: 0;
+    padding: 8px 10px;
+    color: #6e7681;
+}
+
+.nav-list row:hover {
+    background: #2a3812;
+    color: #e2e8f0;
+}
+
+.nav-list row:selected {
+    background: #2a3812;
+    border-left-color: #b4f03a;
+}
+
+.nav-list row:selected label,
+.nav-list row:selected image {
+    color: #e2e8f0;
+}
+
+.content-pane {
+    background: #000000;
 }
 
 .panel {
     background: #0a0d10;
     border: 1.5px solid #1c2229;
-    padding: 12px 14px;
+    padding: 12px 16px;
 }
 
 .panel-title {
     font-family: "JetBrains Mono", monospace;
-    font-size: 10px;
+    font-size: 11px;
+    letter-spacing: 0.08em;
     color: #6e7681;
 }
 
-.status-text {
+.panel-note {
+    font-size: 13px;
+    color: #6e7681;
+}
+
+.row {
+    padding: 8px 0;
+}
+
+.row-title {
+    font-size: 15px;
+    color: #e2e8f0;
+}
+
+.row-sub {
+    font-size: 13px;
+    color: #6e7681;
+}
+
+.value {
+    font-family: "JetBrains Mono", monospace;
     font-size: 12px;
+    color: #b4f03a;
+}
+
+button {
+    background: #0a0d10;
+    border: 1.5px solid #1c2229;
+    border-radius: 0;
+    padding: 6px 12px;
+    min-height: 22px;
+    color: #e2e8f0;
+    box-shadow: none;
+    text-shadow: none;
+}
+
+button:hover {
+    background: #2a3812;
+    border-color: #b4f03a;
+    color: #e2e8f0;
+}
+
+button.action {
+    background: #b4f03a;
+    border-color: #b4f03a;
+    color: #000000;
+}
+
+button.action:hover {
+    background: #b4f03a;
+    border-color: #e2e8f0;
+    color: #000000;
+}
+
+button:disabled {
+    background: #000000;
+    border-color: #1c2229;
+    color: #6e7681;
+}
+
+.status-pill {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11px;
+    color: #b4f03a;
+    background: #0a0d10;
+    border: 1.5px solid #b4f03a;
+    padding: 4px 8px;
+    margin: 0 6px;
+}
+
+button:focus-visible,
+.nav-list row:focus-visible {
+    outline: 2px solid #b4f03a;
+    outline-offset: 1px;
+}
+
+button:active,
+.nav-list row:active {
+    background: #2a3812;
+    border-color: #1c2229;
+    color: #e2e8f0;
+}
+
+textview {
+    background: #000000;
+    color: #e2e8f0;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 12px;
+}
+
+.status-text {
+    font-size: 13px;
     color: #e2e8f0;
 }
 
@@ -75,52 +211,6 @@ headerbar windowtitle {
 
 .status-text.missing {
     color: #6e7681;
-}
-
-button {
-    background: #0a0d10;
-    border: 1.5px solid #1c2229;
-    border-radius: 0;
-    padding: 6px 11px;
-    color: #e2e8f0;
-    box-shadow: none;
-    text-shadow: none;
-}
-
-button:hover {
-    border-color: #b4f03a;
-    color: #b4f03a;
-}
-
-button.action {
-    background: #b4f03a;
-    border-color: #b4f03a;
-    color: #000000;
-}
-
-button:disabled {
-    color: #6e7681;
-    border-color: #1c2229;
-}
-
-.status-pill {
-    font-family: "JetBrains Mono", monospace;
-    font-size: 10px;
-    color: #b4f03a;
-    background: #0a0d10;
-    border: 1.5px solid #b4f03a;
-    padding: 3px 8px;
-    margin: 0 6px;
-}
-
-button:focus-visible {
-    outline: 1.5px solid #b4f03a;
-    outline-offset: 1px;
-}
-
-button:active {
-    background: #2a3812;
-    border-color: #b4f03a;
 }
 """
 
@@ -452,7 +542,8 @@ class SyncWindow(Adw.ApplicationWindow):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.set_title("FluorineOS Sync")
-        self.set_default_size(820, 520)
+        self.set_icon_name("flr-sync")
+        self.set_default_size(920, 620)
         self.set_size_request(640, 420)
         self.busy = False
         self.restore_previewed = False

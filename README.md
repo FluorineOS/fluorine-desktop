@@ -17,12 +17,15 @@ command-line utilities.
 | `/etc/skel/.config/hypr/hyprlock.conf` | Lock screen configuration |
 | `/etc/skel/.config/waybar/config.jsonc` | Waybar layout |
 | `/etc/skel/.config/waybar/style.css` | Waybar stylesheet |
+| `/etc/skel/.config/swaync/config.json` | Notification center layout |
+| `/etc/skel/.config/swaync/style.css` | Notification center theme |
 | `/etc/skel/.config/kitty/kitty.conf` | Kitty terminal theme |
 | `/etc/skel/.config/fuzzel/fuzzel.ini` | Fuzzel launcher theme |
 | `/etc/skel/.config/swaync/style.css` | Notification center theme |
 | `/usr/bin/flr-*` | Desktop utilities for screenshots, diagnostics, settings, updates, snapshots, and system actions |
 | `/usr/share/applications/flr-*.desktop` | Desktop entries for application utilities |
 | `/etc/xdg/mimeapps.list` | Default application handlers |
+| `SOURCE_OF_TRUTH/DESIGN_SYSTEM.md` | Colour, type, icon, spacing and state contracts |
 
 ## Install
 
@@ -52,8 +55,23 @@ Requires `dpkg-dev` and `debhelper` on Debian 13 `amd64`.
 git clone https://github.com/FluorineOS/fluorine-desktop.git
 cd fluorine-desktop
 dpkg-buildpackage -us -uc -b
-dpkg-deb -c ../fluorine-desktop_0.17.0_all.deb
+dpkg-deb -c ../fluorine-desktop_0.18.0_all.deb
 ```
+
+Run the static contracts before building:
+
+```sh
+bash tests/run-tests.sh
+FLUORINE_ARTWORK=../fluorine-artwork python3 tests/design-system-test.py
+```
+
+## Design system
+
+Every shell surface and bundled application follows
+[`SOURCE_OF_TRUTH/DESIGN_SYSTEM.md`](SOURCE_OF_TRUTH/DESIGN_SYSTEM.md): AMOLED
+black canvas, carbon surfaces, one lime accent reserved for state, square
+geometry, 1.5px hairlines, and an 11pt Space Grotesk UI scale. Read it before
+changing a panel, stylesheet, icon, or window rule.
 
 ## License
 

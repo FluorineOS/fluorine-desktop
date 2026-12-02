@@ -73,6 +73,9 @@ jobs:
       - name: Run the regression tests
         run: bash tests/run-tests.sh
 
+      - name: Validate the design system
+        run: python3 tests/design-system-test.py
+
       - name: Build the package
         run: dpkg-buildpackage -us -uc -b
 

@@ -1,10 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=FluorineOS Settings
+GenericName=Control centre
 Comment=Configure appearance, workstation mode, displays, network, audio, and system tools
 Exec=flr-settings
 Icon=flr-settings
 Terminal=false
-Categories=Settings;
+StartupNotify=true
+Categories=Settings;System;
 Keywords=settings;control;appearance;wallpaper;shader;display;network;audio;snapshot;
 StartupWMClass=org.fluorineos.Settings
