@@ -1234,6 +1234,83 @@ STUB
     fi
 }
 
+# Reduce motion must reach every animated surface, not just the compositor.
+# This checks the GTK settings files and the SwayNC slide together, and that
+# turning the preference back off restores the shipped timings.
+test_config_motion() {
+    local dir log cfg gtk3 gtk4 swaync rc output
+    dir=$(new_case config-motion)
+    log="${dir}/hyprctl.log"
+    cfg="${dir}/xdg/fluorine/config.lua"
+    gtk3="${dir}/xdg/gtk-3.0/settings.ini"
+    gtk4="${dir}/xdg/gtk-4.0/settings.ini"
+    swaync="${dir}/xdg/swaync/config.json"
+
+    mkdir -p "${dir}/xdg/gtk-3.0" "${dir}/xdg/gtk-4.0" "${dir}/xdg/swaync"
+    printf '[Settings]\ngtk-enable-animations=true\ngtk-theme-name=Adwaita-dark\n' >"${gtk3}"
+    printf '[Settings]\ngtk-enable-animations=true\ngtk-theme-name=Adwaita\n' >"${gtk4}"
+    printf '{\n    "transition-time": 150,\n    "positionX": "right"\n}\n' >"${swaync}"
+    printf 'XKBLAYOUT="us"\n' >"${dir}/keyboard"
+
+    stub "${dir}/bin/hyprctl" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${HYPRCTL_LOG}"
+exit 0
+STUB
+
+    if output=$(
+        PATH="${dir}/bin:${PATH}" \
+            HOME="${dir}/home" \
+            XDG_CONFIG_HOME="${dir}/xdg" \
+            HYPRLAND_INSTANCE_SIGNATURE=test \
+            FLR_KEYBOARD_CONF="${dir}/keyboard" \
+            HYPRCTL_LOG="${log}" \
+            bash "${repo_root}/bin/flr-config" set reduce_motion 1 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+
+    if [ "${rc}" -ne 0 ]; then
+        fail_test "flr-config reduce motion everywhere" "exit ${rc}: ${output}"
+    elif ! grep -qx 'gtk-enable-animations=false' "${gtk3}" ||
+        ! grep -qx 'gtk-enable-animations=false' "${gtk4}"; then
+        fail_test "flr-config reduce motion everywhere" "GTK animations were not disabled"
+    elif ! grep -q '"transition-time": 0' "${swaync}" ||
+        ! grep -q '"positionX": "right"' "${swaync}"; then
+        fail_test "flr-config reduce motion everywhere" "SwayNC motion was not reduced in place"
+    elif ! grep -q 'animations:enabled 0' "${log}"; then
+        fail_test "flr-config reduce motion everywhere" "Hyprland animations were not disabled"
+    else
+        pass_test "flr-config applies reduce motion to Hyprland, GTK, and SwayNC"
+    fi
+
+    if output=$(
+        PATH="${dir}/bin:${PATH}" \
+            HOME="${dir}/home" \
+            XDG_CONFIG_HOME="${dir}/xdg" \
+            HYPRLAND_INSTANCE_SIGNATURE=test \
+            FLR_KEYBOARD_CONF="${dir}/keyboard" \
+            HYPRCTL_LOG="${log}" \
+            bash "${repo_root}/bin/flr-config" set reduce_motion 0 2>&1
+    ); then
+        rc=0
+    else
+        rc=$?
+    fi
+
+    if [ "${rc}" -ne 0 ]; then
+        fail_test "flr-config restore motion" "exit ${rc}: ${output}"
+    elif ! grep -qx 'gtk-enable-animations=true' "${gtk3}" ||
+        ! grep -qx 'gtk-enable-animations=true' "${gtk4}" ||
+        ! grep -q '"transition-time": 150' "${swaync}"; then
+        fail_test "flr-config restore motion" "the shipped timings were not restored"
+    else
+        pass_test "flr-config restores the shipped motion timings"
+    fi
+}
+
 # A packaged default and a user copy are different files. The comparison has
 # to report drift, produce diffs, and stage .new copies without ever replacing
 # the original.
@@ -1471,6 +1548,7 @@ test_update_snapshot_gate
 test_update_offline
 test_mode_idle_control
 test_config_input
+test_config_motion
 test_config_defaults
 test_python_helpers
 test_doctor_export_is_redacted

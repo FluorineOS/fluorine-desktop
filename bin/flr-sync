@@ -24,27 +24,72 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
+FALLBACK_TOKENS = """@define-color flr_canvas #000000;
+@define-color flr_carbon #0a0d10;
+@define-color flr_hairline #1c2229;
+@define-color flr_accent #b4f03a;
+@define-color flr_accent_ink #000000;
+@define-color flr_moss #2a3812;
+@define-color flr_text #e2e8f0;
+@define-color flr_muted #8b949e;
+@define-color flr_success #3fb950;
+@define-color flr_warning #d29922;
+@define-color flr_error #f85149;
+"""
+
+# The token file is installed by fluorine-artwork. If it is absent (a bare
+# development checkout, or an upgrade before the companion package lands),
+# these definitions keep the application readable instead of failing to parse.
+TOKEN_FILES = (
+    Path.home() / ".config" / "fluorine" / "tokens.css",
+    Path("/usr/share/fluorineos/theme/tokens.css"),
+)
+
+
+def install_tokens():
+    """Load the shared token layer below the application stylesheet."""
+    provider = Gtk.CssProvider()
+    for candidate in TOKEN_FILES:
+        if not candidate.is_file():
+            continue
+        try:
+            provider.load_from_path(str(candidate))
+            break
+        except GLib.Error:
+            continue
+    else:
+        provider.load_from_data(FALLBACK_TOKENS)
+
+    display = Gdk.Display.get_default()
+    if display is not None:
+        Gtk.StyleContext.add_provider_for_display(
+            display,
+            provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION - 1,
+        )
+
+
 APP_ID = "org.fluorineos.Sync"
 FLR_SYNC_VERSION = "0.15.1"
 
 CSS = """/* FluorineOS design system, shared by flr-store, flr-settings, and flr-sync.
  *
  * Base type 15px (GTK's 11pt), secondary 13px, mono labels 12px, micro labels
- * 11px. Surfaces are carbon #0a0d10 on the #000000 canvas with one 1.5px
+ * 11px. Surfaces are carbon on the @flr_canvas canvas with one 1.5px
  * hairline and square corners. Spacing is 4/8/12/16; rows are 8px, panels 12px
  * by 16px, pages 16px. Lime is used for selection, focus, and primary actions
  * only. Each utility ships its own copy so it can run as a single file.
  */
 window {
-    background-color: #000000;
-    color: #e2e8f0;
+    background-color: @flr_canvas;
+    color: @flr_text;
     font-family: "Space Grotesk", sans-serif;
     font-size: 15px;
 }
 
 headerbar {
-    background: #0a0d10;
-    border-bottom: 1.5px solid #1c2229;
+    background: @flr_carbon;
+    border-bottom: 1.5px solid @flr_hairline;
     box-shadow: none;
     min-height: 48px;
 }
@@ -52,50 +97,50 @@ headerbar {
 headerbar windowtitle {
     font-family: "JetBrains Mono", monospace;
     font-size: 13px;
-    color: #e2e8f0;
+    color: @flr_text;
 }
 
 .nav-pane {
-    background: #0a0d10;
-    border-right: 1.5px solid #1c2229;
+    background: @flr_carbon;
+    border-right: 1.5px solid @flr_hairline;
 }
 
 .nav-list {
-    background: #000000;
+    background: @flr_canvas;
     margin: 8px;
 }
 
 .nav-list row {
-    background: #000000;
-    border: 1.5px solid #1c2229;
+    background: @flr_canvas;
+    border: 1.5px solid @flr_hairline;
     border-left: 2px solid transparent;
     border-radius: 0;
     padding: 8px 10px;
-    color: #8b949e;
+    color: @flr_muted;
 }
 
 .nav-list row:hover {
-    background: #2a3812;
-    color: #e2e8f0;
+    background: @flr_moss;
+    color: @flr_text;
 }
 
 .nav-list row:selected {
-    background: #2a3812;
-    border-left-color: #b4f03a;
+    background: @flr_moss;
+    border-left-color: @flr_accent;
 }
 
 .nav-list row:selected label,
 .nav-list row:selected image {
-    color: #e2e8f0;
+    color: @flr_text;
 }
 
 .content-pane {
-    background: #000000;
+    background: @flr_canvas;
 }
 
 .panel {
-    background: #0a0d10;
-    border: 1.5px solid #1c2229;
+    background: @flr_carbon;
+    border: 1.5px solid @flr_hairline;
     padding: 12px 16px;
 }
 
@@ -103,12 +148,12 @@ headerbar windowtitle {
     font-family: "JetBrains Mono", monospace;
     font-size: 11px;
     letter-spacing: 0.08em;
-    color: #8b949e;
+    color: @flr_muted;
 }
 
 .panel-note {
     font-size: 13px;
-    color: #8b949e;
+    color: @flr_muted;
 }
 
 .row {
@@ -117,100 +162,100 @@ headerbar windowtitle {
 
 .row-title {
     font-size: 15px;
-    color: #e2e8f0;
+    color: @flr_text;
 }
 
 .row-sub {
     font-size: 13px;
-    color: #8b949e;
+    color: @flr_muted;
 }
 
 .value {
     font-family: "JetBrains Mono", monospace;
     font-size: 12px;
-    color: #b4f03a;
+    color: @flr_accent;
 }
 
 button {
-    background: #0a0d10;
-    border: 1.5px solid #1c2229;
+    background: @flr_carbon;
+    border: 1.5px solid @flr_hairline;
     border-radius: 0;
     padding: 6px 12px;
     min-height: 22px;
-    color: #e2e8f0;
+    color: @flr_text;
     box-shadow: none;
     text-shadow: none;
 }
 
 button:hover {
-    background: #2a3812;
-    border-color: #b4f03a;
-    color: #e2e8f0;
+    background: @flr_moss;
+    border-color: @flr_accent;
+    color: @flr_text;
 }
 
 button.action {
-    background: #b4f03a;
-    border-color: #b4f03a;
-    color: #000000;
+    background: @flr_accent;
+    border-color: @flr_accent;
+    color: @flr_canvas;
 }
 
 button.action:hover {
-    background: #b4f03a;
-    border-color: #e2e8f0;
-    color: #000000;
+    background: @flr_accent;
+    border-color: @flr_text;
+    color: @flr_canvas;
 }
 
 button:disabled {
-    background: #000000;
-    border-color: #1c2229;
-    color: #8b949e;
+    background: @flr_canvas;
+    border-color: @flr_hairline;
+    color: @flr_muted;
 }
 
 .status-pill {
     font-family: "JetBrains Mono", monospace;
     font-size: 11px;
-    color: #b4f03a;
-    background: #0a0d10;
-    border: 1.5px solid #b4f03a;
+    color: @flr_accent;
+    background: @flr_carbon;
+    border: 1.5px solid @flr_accent;
     padding: 4px 8px;
     margin: 0 6px;
 }
 
 button:focus-visible,
 .nav-list row:focus-visible {
-    outline: 2px solid #b4f03a;
+    outline: 2px solid @flr_accent;
     outline-offset: 1px;
 }
 
 button:active,
 .nav-list row:active {
-    background: #2a3812;
-    border-color: #1c2229;
-    color: #e2e8f0;
+    background: @flr_moss;
+    border-color: @flr_hairline;
+    color: @flr_text;
 }
 
 textview {
-    background: #000000;
-    color: #e2e8f0;
+    background: @flr_canvas;
+    color: @flr_text;
     font-family: "JetBrains Mono", monospace;
     font-size: 12px;
 }
 
 .status-text {
     font-size: 13px;
-    color: #e2e8f0;
+    color: @flr_text;
 }
 
 .status-text.ok {
-    color: #b4f03a;
+    color: @flr_accent;
 }
 
 .status-text.changed {
-    color: #e2e8f0;
+    color: @flr_text;
 }
 
 .status-text.missing {
-    color: #8b949e;
+    color: @flr_muted;
 }
 """
 
@@ -715,6 +760,8 @@ class SyncApp(Adw.Application):
 
     def do_activate(self):
         Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+
+        install_tokens()
 
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS)

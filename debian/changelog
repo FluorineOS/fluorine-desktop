@@ -1,3 +1,21 @@
+fluorine-desktop (0.18.2) trixie; urgency=medium
+
+  * Route every shell stylesheet and every Flr application through the single
+    semantic colour layer shipped by fluorine-artwork. Waybar, SwayNC, Store,
+    Settings, and Sync no longer carry their own copies of the palette; the
+    applications load the token file below their own stylesheet and keep a
+    built-in fallback for a bare checkout.
+  * Make reduce motion a session preference instead of a compositor flag.
+    flr-config now turns off GTK widget and CSS transitions in GTK 3, GTK 4,
+    Waybar, and SwayNC, and shortens the SwayNC notification transition to 0.
+    Hyprland animation was already disabled by the same setting.
+  * Raise the notification center's focus ring to 2px and give notification
+    actions, the close control, and panel buttons a visible keyboard focus.
+  * Shorten the first-login install hint so it reads in three short lines
+    instead of wrapping against the 340px notification edge.
+
+ -- gowthvm <gowthamgkofficial@gmail.com>  Wed, 02 Dec 2026 23:20:00 +0530
+
 fluorine-desktop (0.18.1) trixie; urgency=medium
 
   * Give Fuzzel a 24px line height so its row box renders the app icons at

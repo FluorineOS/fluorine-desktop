@@ -133,6 +133,73 @@ def check_notifications() -> None:
           "swaync: low urgency styles the wrong label")
 
 
+def check_token_layer() -> None:
+    """Every surface stylesheet must use the shared tokens, not its own hex."""
+    for label, path in (
+        ("waybar", "skel/.config/waybar/style.css"),
+        ("swaync", "skel/.config/swaync/style.css"),
+    ):
+        style = read(path)
+        check('@import url("../fluorine/tokens.css");' in style,
+              f"{label}: shared tokens are not imported")
+        raw = sorted(set(re.findall(r"#[0-9a-fA-F]{6}", style)))
+        check(not raw, f"{label}: colours bypass the token layer: {raw}")
+
+    for name in ("flr-store", "flr-settings", "flr-sync"):
+        text = read(f"bin/{name}")
+        match = re.search(r'CSS = """(.*?)"""', text, re.S)
+        if not match:
+            continue
+        css = match.group(1)
+        check("@flr_" in css, f"{name}: application CSS does not use the tokens")
+        raw = sorted(set(re.findall(r"#[0-9a-fA-F]{6}", css)))
+        check(not raw, f"{name}: application colours bypass the token layer: {raw}")
+        check("def install_tokens()" in text,
+              f"{name}: the token provider is not installed")
+        check("install_tokens()\n\n        provider = Gtk.CssProvider()" in text,
+              f"{name}: the token provider is not loaded before the app CSS")
+        check("FALLBACK_TOKENS" in text and "@define-color flr_accent" in text,
+              f"{name}: the no-artwork fallback is missing")
+
+    # If the companion checkout is available, prove the formats that cannot
+    # import CSS still use the same eleven values as the manifest.
+    if ARTWORK:
+        manifest = json.loads((Path(ARTWORK) / "theme" / "tokens.json").read_text())
+        allowed = {value.lower().lstrip("#") for value in manifest["color"].values()}
+        surfaces = {
+            "fuzzel": read("skel/.config/fuzzel/fuzzel.ini"),
+            "hyprland": read("skel/.config/hypr/hyprland.lua"),
+            "hyprlock": read("skel/.config/hypr/hyprlock.conf"),
+            "kitty": read("skel/.config/kitty/kitty.conf"),
+        }
+        for label, text in surfaces.items():
+            found = {value.lower().lstrip("#") for value in re.findall(r"#[0-9a-fA-F]{6}", text)}
+            found |= {value.lower() for value in re.findall(r"rgba\(([0-9a-fA-F]{6})", text)}
+            stray = sorted(found - allowed)
+            check(not stray, f"{label}: colour(s) outside tokens.json: {stray}")
+
+
+def check_motion() -> None:
+    config = json.loads(read("skel/.config/swaync/config.json"))
+    check(config.get("transition-time") == 150,
+          "swaync: the motion default is not 150ms")
+    check("caught up" in config.get("text-empty", ""),
+          "swaync: the empty state does not explain the state")
+
+    waybar = read("skel/.config/waybar/style.css")
+    check("transition: background-color 120ms linear, color 120ms linear;" in waybar,
+          "waybar: hover timing is not 120ms")
+
+    flr_config = read("bin/flr-config")
+    check("set_ini_key" in flr_config and "gtk-enable-animations" in flr_config,
+          "flr-config: GTK motion is not applied")
+    check("set_swaync_transition" in flr_config and
+          'data["transition-time"] = value' in flr_config,
+          "flr-config: notification motion is not applied")
+    check("apply_motion" in flr_config and "    apply_motion\n" in flr_config,
+          "flr-config: the motion pass is not in apply_all")
+
+
 def check_apps() -> None:
     css_blocks = {}
     for name in ("flr-store", "flr-settings", "flr-sync"):
@@ -204,6 +271,8 @@ def main() -> int:
     check_waybar()
     check_launcher()
     check_notifications()
+    check_token_layer()
+    check_motion()
     check_apps()
     check_window_sizes()
     check_desktop_entries()

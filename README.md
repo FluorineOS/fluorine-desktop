@@ -6,7 +6,9 @@
 > [FluorineOS/fluorine repository](https://github.com/FluorineOS/fluorine/releases/latest).
 
 `fluorine-desktop` installs the Hyprland session, AMOLED desktop themes, and `flr-*`
-command-line utilities.
+command-line utilities. Waybar, SwayNC and the Flr applications import
+`~/.config/fluorine/tokens.css` from `fluorine-artwork`; they do not carry a
+second copy of the palette.
 
 ## Package Contents
 
@@ -25,7 +27,7 @@ command-line utilities.
 | `/usr/bin/flr-*` | Desktop utilities for screenshots, diagnostics, settings, updates, snapshots, and system actions |
 | `/usr/share/applications/flr-*.desktop` | Desktop entries for application utilities |
 | `/etc/xdg/mimeapps.list` | Default application handlers |
-| `SOURCE_OF_TRUTH/DESIGN_SYSTEM.md` | Colour, type, icon, spacing and state contracts |
+| `SOURCE_OF_TRUTH/DESIGN_SYSTEM.md` | Colour, type, icon, spacing, state and motion contracts |
 
 ## Install
 

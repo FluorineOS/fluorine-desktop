@@ -9,6 +9,9 @@ readonly config_file="${config_dir}/config.lua"
 # tells a user that a shipped file moved on.
 readonly defaults_root="${FLR_DEFAULT_ROOT:-/etc/skel/.config}"
 readonly hypridle_conf="${XDG_CONFIG_HOME:-${HOME}/.config}/hypr/hypridle.conf"
+readonly gtk3_settings="${XDG_CONFIG_HOME:-${HOME}/.config}/gtk-3.0/settings.ini"
+readonly gtk4_settings="${XDG_CONFIG_HOME:-${HOME}/.config}/gtk-4.0/settings.ini"
+readonly swaync_config="${XDG_CONFIG_HOME:-${HOME}/.config}/swaync/config.json"
 # The installer writes the chosen layout here, and the console keymap, the
 # greeter, and the compositor all have to agree with it. A test can point the
 # read elsewhere.
@@ -345,8 +348,91 @@ apply_keyboard() {
     fi
 }
 
+# Reduce motion is a session preference, not a compositor flag. Hyprland owns
+# window and workspace animation; GTK owns widget and CSS transitions in the
+# applications, Waybar, and SwayNC, and SwayNC owns the notification slide.
+# A user who asks for less motion gets all three, instead of only the
+# compositor while every panel still animates around it.
+set_ini_key() {
+    local file=$1 key=$2 value=$3 tmp
+
+    [ -f "${file}" ] && [ -w "${file}" ] || return 0
+
+    tmp=$(mktemp "${file}.XXXXXX") || return 0
+    if awk -v key="${key}" -v value="${value}" '
+        $0 ~ "^[[:space:]]*" key "[[:space:]]*=" {
+            print key "=" value
+            done = 1
+            next
+        }
+        { print }
+        END { if (!done) print key "=" value }
+    ' "${file}" >"${tmp}"; then
+        mv "${tmp}" "${file}"
+    else
+        rm -f "${tmp}"
+    fi
+}
+
+set_swaync_transition() {
+    local value=$1
+
+    [ -f "${swaync_config}" ] && [ -w "${swaync_config}" ] || return 0
+    command -v python3 >/dev/null 2>&1 || return 0
+
+    # Rewrite only when the value differs, so a login does not churn the file.
+    # The JSON is strict (SwayNC does not accept comments), so json is safe.
+    python3 - "${swaync_config}" "${value}" <<'PY' || return 0
+import json
+import os
+import sys
+
+path = sys.argv[1]
+try:
+    value = int(sys.argv[2])
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+except (OSError, ValueError, json.JSONDecodeError):
+    raise SystemExit(0)
+
+if data.get("transition-time") == value:
+    raise SystemExit(0)
+
+data["transition-time"] = value
+tmp = path + ".tmp"
+try:
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=4, ensure_ascii=False)
+        handle.write("\n")
+    os.replace(tmp, path)
+except OSError:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+PY
+
+    if command -v swaync-client >/dev/null 2>&1; then
+        swaync-client --reload-config >/dev/null 2>&1 || true
+    fi
+}
+
+apply_motion() {
+    local enabled=true transition=150
+
+    if [ "${reduce_motion}" = "1" ]; then
+        enabled=false
+        transition=0
+    fi
+
+    set_ini_key "${gtk3_settings}" gtk-enable-animations "${enabled}"
+    set_ini_key "${gtk4_settings}" gtk-enable-animations "${enabled}"
+    set_swaync_transition "${transition}"
+}
+
 apply_all() {
     apply_hyprland
+    apply_motion
     apply_keyboard
     apply_hypridle
 }

@@ -1,3 +1,5 @@
+@import url("../fluorine/tokens.css");
+
 /* FluorineOS Waybar theme.
  *
  * One carbon strip, one hairline, no boxes. Every control is a flat 30px-high
@@ -21,9 +23,9 @@
 }
 
 window#waybar {
-    background-color: #0a0d10;
-    color: #e2e8f0;
-    border-bottom: 1.5px solid #1c2229;
+    background-color: @flr_carbon;
+    color: @flr_text;
+    border-bottom: 1.5px solid @flr_hairline;
 }
 
 #workspaces {
@@ -36,40 +38,40 @@ window#waybar {
     min-height: 28px;
     padding: 0 7px;
     background: transparent;
-    color: #8b949e;
+    color: @flr_muted;
     border-bottom: 2px solid transparent;
     transition: background-color 120ms linear, color 120ms linear;
 }
 
 #workspaces button:hover {
-    background-color: #2a3812;
-    color: #e2e8f0;
+    background-color: @flr_moss;
+    color: @flr_text;
     border-bottom-color: transparent;
 }
 
 #workspaces button.active {
     background-color: transparent;
-    color: #b4f03a;
-    border-bottom: 2px solid #b4f03a;
+    color: @flr_accent;
+    border-bottom: 2px solid @flr_accent;
     font-weight: 600;
 }
 
 #workspaces button.urgent {
     background-color: transparent;
-    color: #f85149;
-    border-bottom: 2px solid #f85149;
+    color: @flr_error;
+    border-bottom: 2px solid @flr_error;
     font-weight: 600;
 }
 
 #window {
     padding: 0 10px;
-    color: #8b949e;
+    color: @flr_muted;
 }
 
 #tray {
     margin: 0 0 0 8px;
     padding: 0 8px;
-    border-left: 1.5px solid #1c2229;
+    border-left: 1.5px solid @flr_hairline;
 }
 
 #tray > .passive {
@@ -77,7 +79,7 @@ window#waybar {
 }
 
 #tray > .needs-attention {
-    border-left: 2px solid #b4f03a;
+    border-left: 2px solid @flr_accent;
 }
 
 #clock,
@@ -95,7 +97,7 @@ window#waybar {
     background-position: 8px center;
     background-repeat: no-repeat;
     background-size: 16px 16px;
-    color: #e2e8f0;
+    color: @flr_text;
     transition: background-color 120ms linear, color 120ms linear;
 }
 
@@ -125,7 +127,7 @@ window#waybar {
 
 #custom-mode {
     background-image: url("/usr/share/icons/Fluorine/scalable/actions/flr-mode.svg");
-    color: #8b949e;
+    color: @flr_muted;
 }
 
 #custom-system {
@@ -148,7 +150,7 @@ window#waybar {
     background-position: 8px center;
     background-repeat: no-repeat;
     background-size: 16px 16px;
-    color: #b4f03a;
+    color: @flr_accent;
     font-family: "JetBrains Mono", monospace;
 }
 
@@ -166,75 +168,75 @@ window#waybar {
 #custom-mode:hover,
 #custom-system:hover,
 #custom-notification:hover {
-    background-color: #2a3812;
-    color: #e2e8f0;
+    background-color: @flr_moss;
+    color: @flr_text;
 }
 
 #clock:active {
-    background-color: #2a3812;
+    background-color: @flr_moss;
 }
 
 #pulseaudio.muted {
-    color: #8b949e;
+    color: @flr_muted;
 }
 
 #network.disconnected {
-    color: #f85149;
+    color: @flr_error;
 }
 
 #custom-mode:active {
-    color: #b4f03a;
+    color: @flr_accent;
 }
 
 #bluetooth.disabled,
 #bluetooth.off,
 #custom-power.unavailable {
-    color: #8b949e;
+    color: @flr_muted;
 }
 
 #bluetooth.connected,
 #custom-power.performance {
-    color: #b4f03a;
+    color: @flr_accent;
 }
 
 #custom-power.power-saver {
-    color: #8b949e;
+    color: @flr_muted;
 }
 
 #battery.warning {
-    color: #d29922;
+    color: @flr_warning;
 }
 
 #battery.critical {
-    color: #f85149;
+    color: @flr_error;
 }
 
 #battery.charging,
 #battery.plugged {
-    color: #3fb950;
+    color: @flr_success;
 }
 
 tooltip {
-    background-color: #0a0d10;
-    border: 1.5px solid #1c2229;
+    background-color: @flr_carbon;
+    border: 1.5px solid @flr_hairline;
     border-radius: 0;
     box-shadow: none;
 }
 
 tooltip label {
-    color: #e2e8f0;
+    color: @flr_text;
     padding: 6px 8px;
 }
 
 calendar {
-    background-color: #0a0d10;
-    color: #e2e8f0;
+    background-color: @flr_carbon;
+    color: @flr_text;
 }
 
 calendar.header {
-    color: #b4f03a;
+    color: @flr_accent;
 }
 
 calendar.highlight {
-    color: #b4f03a;
+    color: @flr_accent;
 }
