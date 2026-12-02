@@ -1,3 +1,12 @@
+fluorine-desktop (0.18.1) trixie; urgency=medium
+
+  * Give Fuzzel a 24px line height so its row box renders the app icons at
+    their designed 24px size. With only an 11pt font metric the launcher
+    shrank every icon to about 16px, making the app family look undersized
+    beside the 38px panel and the 24px icon sources.
+
+ -- gowthvm <gowthamgkofficial@gmail.com>  Wed, 02 Dec 2026 21:20:00 +0530
+
 fluorine-desktop (0.18.0) trixie; urgency=medium
 
   * Rebuild the Waybar layout on one flat 38px grid: 30px controls, 16px
