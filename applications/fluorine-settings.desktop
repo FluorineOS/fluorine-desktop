@@ -7,6 +7,6 @@ Exec=flr-settings
 Icon=flr-settings
 Terminal=false
 StartupNotify=true
-Categories=Settings;System;
+Categories=Settings;
 Keywords=settings;control;appearance;wallpaper;shader;display;network;audio;snapshot;
 StartupWMClass=org.fluorineos.Settings
