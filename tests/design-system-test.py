@@ -41,6 +41,11 @@ APPROVED_COLORS = {
 }
 APPROVED_APP_FONT_SIZES = {"11px", "12px", "13px", "15px"}
 
+TEXT_SUFFIXES = {
+    ".css", ".desktop", ".ini", ".json", ".jsonc", ".lua", ".md",
+    ".py", ".sh", ".svg", ".txt", ".xml",
+}
+
 failures: list[str] = []
 checks = 0
 
@@ -267,6 +272,24 @@ def check_desktop_entries() -> None:
                   f"{entry}: icon {icon} is missing from the theme")
 
 
+def check_shipped_line_endings() -> None:
+    """Every installed text file must be LF-only.
+
+    A CR in a shebang turns `#!/usr/bin/env python3` into a request for
+    `python3\r`, so the application dies before it can draw a window. Windows
+    editors and tools that bypass Git's eol filter can reintroduce it.
+    """
+    for directory in ("bin", "applications", "skel"):
+        for path in sorted((ROOT / directory).rglob("*")):
+            if not path.is_file():
+                continue
+            if path.suffix and path.suffix not in TEXT_SUFFIXES:
+                continue
+            data = path.read_bytes()
+            check(b"\r" not in data,
+                  f"{path.relative_to(ROOT)}: CR byte in shipped text file")
+
+
 def main() -> int:
     check_waybar()
     check_launcher()
@@ -276,6 +299,7 @@ def main() -> int:
     check_apps()
     check_window_sizes()
     check_desktop_entries()
+    check_shipped_line_endings()
 
     if failures:
         for failure in failures:

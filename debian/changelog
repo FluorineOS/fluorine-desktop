@@ -1,3 +1,12 @@
+fluorine-desktop (0.18.3) trixie; urgency=medium
+
+  * Strip CR from installed scripts at package time and reject CR bytes in
+    shipped text. A Windows working tree left flr-settings, flr-store, and
+    flr-sync with a CRLF shebang, so the commands failed before opening a
+    window.
+
+ -- gowthvm <gowthamgkofficial@gmail.com>  Tue, 02 Dec 2026 20:30:00 +0000
+
 fluorine-desktop (0.18.2) trixie; urgency=medium
 
   * Route every shell stylesheet and every Flr application through the single

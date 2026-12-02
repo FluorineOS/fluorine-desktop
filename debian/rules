@@ -2,3 +2,10 @@
 
 %:
 	dh $@
+
+# Windows checkouts can leave CRLF in files that bypass Git's eol filter.
+# The installed payload is Linux text, so strip a trailing CR after install
+# rather than shipping a shebang that env cannot execute.
+override_dh_install:
+	dh_install
+	find debian/fluorine-desktop/usr/bin -type f -exec sed -i 's/\r$$//' {} +
