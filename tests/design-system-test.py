@@ -277,6 +277,12 @@ def check_desktop_entries() -> None:
                    f"{icon}.svg").is_file(),
                   f"{entry}: icon {icon} is missing from the theme")
 
+    settings = read("applications/fluorine-settings.desktop")
+    check("\nName=Settings\n" in settings,
+          "settings entry: Name must be Settings so the OS settings outrank Qt/KDE settings")
+    check("GenericName=FluorineOS control centre" in settings,
+          "settings entry: GenericName must identify the FluorineOS control centre")
+
 
 def check_shipped_line_endings() -> None:
     """Every installed text file must be LF-only.

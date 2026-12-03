@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=FluorineOS Settings
-GenericName=Control centre
+Name=Settings
+GenericName=FluorineOS control centre
 Comment=Configure appearance, workstation mode, displays, network, audio, and system tools
 Exec=flr-settings
 Icon=flr-settings
