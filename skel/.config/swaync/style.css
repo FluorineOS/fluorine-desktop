@@ -112,6 +112,13 @@
     font-size: 11pt;
 }
 
+/* SwayNC's default `.notification .body` selector outranks a bare `.body`,
+ * so the body stayed muted despite the rule above. Match its specificity. */
+.notification .body,
+.control-center .body {
+    color: @flr_text;
+}
+
 .time {
     color: @flr_muted;
     font-family: "JetBrains Mono", monospace;
@@ -191,7 +198,8 @@
 
 .control-center:backdrop .widget-title,
 .control-center:backdrop .widget-dnd,
-.control-center:backdrop .summary {
+.control-center:backdrop .summary,
+.control-center:backdrop .notification .body {
     color: @flr_text;
 }
 
