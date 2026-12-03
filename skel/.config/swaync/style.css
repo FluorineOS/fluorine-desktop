@@ -120,6 +120,7 @@
 .control-center .notification-content .body,
 .control-center:backdrop .notification-content .body {
     color: @flr_text;
+    opacity: 1;
 }
 
 .time {
