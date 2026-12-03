@@ -112,11 +112,15 @@
     font-size: 11pt;
 }
 
-/* SwayNC's default `.notification .body` selector outranks a bare `.body`,
- * so the body stayed muted despite the rule above. Match its specificity. */
-.notification .body,
-.control-center .body {
-    color: @flr_text;
+/* SwayNC's own notification-body rule is loaded after this sheet and keeps
+ * outranking equally specific selectors, so the body stayed muted. The
+ * `.control-center` prefix plus `!important` is deliberate: it is the only
+ * way to make notification content readable without replacing the upstream
+ * theme. */
+.control-center .notification .body,
+.control-center .notification-content .body,
+.control-center:backdrop .notification .body {
+    color: @flr_text !important;
 }
 
 .time {
@@ -198,8 +202,7 @@
 
 .control-center:backdrop .widget-title,
 .control-center:backdrop .widget-dnd,
-.control-center:backdrop .summary,
-.control-center:backdrop .notification .body {
+.control-center:backdrop .summary {
     color: @flr_text;
 }
 

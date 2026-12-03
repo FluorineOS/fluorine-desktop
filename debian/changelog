@@ -1,3 +1,10 @@
+fluorine-desktop (0.18.8) trixie; urgency=medium
+
+  * Use a scoped important rule for notification body colour; SwayNC loads its
+    own body rule after the user sheet and kept the body muted.
+
+ -- gowthvm <gowthamgkofficial@gmail.com>  Tue, 02 Dec 2026 22:35:00 +0000
+
 fluorine-desktop (0.18.7) trixie; urgency=medium
 
   * Keep the shader control above the fold in Settings at 880x720 and drop the
