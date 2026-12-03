@@ -245,7 +245,7 @@ hl.window_rule({
     match  = { class = "^(org\\.fluorineos\\.Settings|flr-settings)$" },
     float  = true,
     center = true,
-    size   = { 880, 700 },
+    size   = { 880, 720 },
 })
 
 -- galculator draws a fixed-size keypad, so it floats centred at the size its

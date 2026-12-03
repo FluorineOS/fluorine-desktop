@@ -1,3 +1,10 @@
+fluorine-desktop (0.18.7) trixie; urgency=medium
+
+  * Keep the shader control above the fold in Settings at 880x720 and drop the
+    redundant implementation subtitle from the Appearance page.
+
+ -- gowthvm <gowthamgkofficial@gmail.com>  Tue, 02 Dec 2026 22:20:00 +0000
+
 fluorine-desktop (0.18.6) trixie; urgency=medium
 
   * Match SwayNC's default notification body selector so body text renders in

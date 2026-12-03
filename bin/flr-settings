@@ -642,7 +642,7 @@ class SettingsWindow(Adw.ApplicationWindow):
         super().__init__(**kwargs)
         self.set_title("FluorineOS Settings")
         self.set_icon_name("flr-settings")
-        self.set_default_size(880, 700)
+        self.set_default_size(880, 720)
         self.set_size_request(720, 520)
         self.updating = False
 
@@ -953,9 +953,7 @@ class SettingsWindow(Adw.ApplicationWindow):
             "A full-screen post-processing pass. Night is a warm low-blue-light "
             "curve; mono is grayscale.",
         )
-        shader_row = self.row(
-            shader_panel, "Shader", "Applied through decoration:screen_shader."
-        )
+        shader_row = self.row(shader_panel, "Shader")
         shader_row.append(self.dropdown(SHADERS, current_shader(), self.apply_shader))
 
         geometry = self.panel(

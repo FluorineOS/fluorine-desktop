@@ -237,7 +237,7 @@ def check_apps() -> None:
 
 def check_window_sizes() -> None:
     expected = {
-        "fluorine-settings": (880, 700),
+        "fluorine-settings": (880, 720),
         "fluorine-store": (980, 680),
         "fluorine-sync": (920, 620),
     }
