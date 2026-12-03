@@ -140,8 +140,10 @@ def check_notifications() -> None:
           "swaync: the open panel still inherits backdrop dimming")
     check(re.search(r"\.widget-dnd > switch > slider \{[^}]*background: @flr_text;", style),
           "swaync: the DND switch thumb is not visible when off")
-    check(re.search(r"\.control-center \.notification \.body[^{]*\{[^}]*color: @flr_text !important;", style),
+    check(re.search(r"\.control-center \.notification-content \.body[^{]*\{[^}]*color: @flr_text;", style),
           "swaync: notification body text does not outrank the default selector")
+    check("!important" not in style,
+          "swaync: GTK CSS rejects !important and would drop later rules")
 
 
 def check_token_layer() -> None:

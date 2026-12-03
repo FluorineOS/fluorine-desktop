@@ -113,14 +113,13 @@
 }
 
 /* SwayNC's own notification-body rule is loaded after this sheet and keeps
- * outranking equally specific selectors, so the body stayed muted. The
- * `.control-center` prefix plus `!important` is deliberate: it is the only
- * way to make notification content readable without replacing the upstream
- * theme. */
+ * outranking equally specific selectors, so the body stayed muted. A three
+ * class selector wins without the important keyword; GTK CSS rejects it and
+ * would drop every later rule, including the square DND switch. */
 .control-center .notification .body,
 .control-center .notification-content .body,
-.control-center:backdrop .notification .body {
-    color: @flr_text !important;
+.control-center:backdrop .notification-content .body {
+    color: @flr_text;
 }
 
 .time {
