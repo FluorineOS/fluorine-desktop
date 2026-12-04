@@ -13,9 +13,6 @@ readonly tokens_json="${config_dir}/fluorine/tokens.json"
 readonly hyprland_conf="${config_dir}/hypr/hyprland.lua"
 readonly waybar_style="${config_dir}/waybar/style.css"
 readonly swaync_style="${config_dir}/swaync/style.css"
-readonly fuzzel_conf="${config_dir}/fuzzel/fuzzel.ini"
-readonly kitty_conf="${config_dir}/kitty/kitty.conf"
-readonly hyprlock_conf="${config_dir}/hypr/hyprlock.conf"
 readonly default_theme="fluorine"
 
 usage() {
