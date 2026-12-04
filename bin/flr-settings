@@ -844,6 +844,8 @@ class SettingsWindow(Adw.ApplicationWindow):
             ("power", "Power", "flr-battery-symbolic"),
             ("system", "System", "flr-monitor-symbolic"),
             ("personalization", "Personalization", "preferences-desktop-theme-symbolic"),
+            ("storage", "Storage", "drive-harddisk-symbolic"),
+            ("developer", "Developer", "applications-development-symbolic"),
             ("about", "About", "help-about-symbolic"),
         ]
 
@@ -898,6 +900,8 @@ class SettingsWindow(Adw.ApplicationWindow):
         self.build_power()
         self.build_system()
         self.build_personalization()
+        self.build_storage()
+        self.build_developer()
         self.build_about()
 
         self.nav.select_row(self.nav.get_row_at_index(0))
@@ -2011,6 +2015,72 @@ class SettingsWindow(Adw.ApplicationWindow):
             self.toast(f"Theme set to {name}")
         except Exception as exc:
             self.toast(f"Theme change failed: {exc}")
+
+    def build_storage(self):
+        page = self.page("storage")
+        panel = self.panel(page, "Storage", "Mounted filesystems and available space.")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        panel.append(box)
+        self.storage_box = box
+        self.refreshers["storage"] = self.refresh_storage
+        self.refresh_storage()
+
+    def refresh_storage(self):
+        while True:
+            child = self.storage_box.get_first_child()
+            if child is None:
+                break
+            self.storage_box.remove(child)
+        import subprocess
+        out = subprocess.run(["df", "-h", "--output=source,size,used,avail,pcent,target"],
+                            capture_output=True, text=True)
+        lines = (out.stdout or "").strip().splitlines()
+        for line in lines[1:]:
+            parts = line.split()
+            if len(parts) < 6:
+                continue
+            src, size, used, avail, pcent, target = parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]
+            # skip pseudo filesystems
+            if src.startswith("tmpfs") or src.startswith("devtmpfs") or src == "udev":
+                continue
+            row = self.row(self.storage_box, target, f"{src}  ·  {used}/{size} used ({pcent})")
+            row.append(self.value_label(avail + " free"))
+
+    def build_developer(self):
+        page = self.page("developer")
+        panel = self.panel(page, "Developer", "Development environment and tools.")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        panel.append(box)
+
+        import subprocess
+        # git identity
+        git_name = subprocess.run(["git", "config", "--global", "user.name"],
+                                 capture_output=True, text=True).stdout.strip() or "(not set)"
+        git_email = subprocess.run(["git", "config", "--global", "user.email"],
+                                  capture_output=True, text=True).stdout.strip() or "(not set)"
+        row = self.row(box, "Git name", "Global git user.name")
+        row.append(self.value_label(git_name))
+        row = self.row(box, "Git email", "Global git user.email")
+        row.append(self.value_label(git_email))
+
+        # opencode status
+        opencode = shutil.which("opencode") if False else None
+        import shutil as _sh
+        opencode = _sh.which("opencode")
+        row = self.row(box, "OpenCode", "Fluorine Code Assistant")
+        row.append(self.value_label("installed" if opencode else "not installed"))
+
+        note = Gtk.Label(
+            label="Install Fluorine Code Assistant from the installer's optional "
+            "applications or via Fluorine Software. Configure providers and "
+            "project directories on first run.",
+            xalign=0,
+            wrap=True,
+        )
+        note.add_css_class("panel-note")
+        panel.append(note)
+
+        self.refreshers["developer"] = lambda: None
 
     def build_about(self):
         page = self.page("about")
