@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Fluorine Update Manager
+GenericName=System updates
+Comment=Check and apply system updates
+Exec=flr-update-gui
+Icon=software-update-available
+Terminal=false
+StartupNotify=true
+Categories=System;PackageManager;
+Keywords=update;upgrade;system;packages;apt;
+StartupWMClass=org.fluorineos.UpdateManager

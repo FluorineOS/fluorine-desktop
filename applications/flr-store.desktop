@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=FluorineOS Store
-GenericName=Application hub
-Comment=Curated application hub for developer tools, browsers, and media
+Name=Fluorine Software
+GenericName=Software center
+Comment=Discover, install, and remove applications
 Exec=flr-store
 Icon=flr-store
 Terminal=false

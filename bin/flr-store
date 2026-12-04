@@ -544,7 +544,7 @@ def box_installed(dist):
 class StoreWindow(Adw.ApplicationWindow):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.set_title("FluorineOS Store")
+        self.set_title("Fluorine Software")
         self.set_icon_name("flr-store")
         self.set_default_size(980, 680)
         self.set_size_request(720, 520)
@@ -561,7 +561,7 @@ class StoreWindow(Adw.ApplicationWindow):
         header = Adw.HeaderBar()
         header.set_title_widget(
             Adw.WindowTitle(
-                title="FluorineOS Store",
+                title="Fluorine Software",
                 subtitle=os_release("PRETTY_NAME"),
             )
         )
