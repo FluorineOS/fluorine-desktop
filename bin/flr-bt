@@ -1,40 +1,211 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env python3
+"""FluorineOS Bluetooth.
 
-readonly program="flr-bt"
+A graphical Bluetooth manager backed by BlueZ via bluetoothctl.
+"""
 
-usage() {
-    printf 'Usage: %s\n\n' "${program}"
-    printf 'Open the Bluetooth manager. blueman-manager is used when it is\n'
-    printf 'installed, otherwise bluetoothctl opens in a floating terminal.\n'
-}
+import os
+import shutil
+import subprocess
+import threading
+from pathlib import Path
 
-die() {
-    printf '%s: %s\n' "${program}" "$*" >&2
-    exit 1
-}
+import gi
 
-case "${1:-}" in
-    -h | --help)
-        usage
-        exit 0
-        ;;
-esac
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
 
-if command -v bluetui >/dev/null 2>&1 && command -v flr-tui >/dev/null 2>&1; then
-    exec flr-tui bluetui
-fi
+from gi.repository import Adw, Gdk, GLib, Gtk
 
-if command -v blueman-manager >/dev/null 2>&1; then
-    if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
-        exec hyprctl dispatch exec "[float;size 960 680;center] blueman-manager"
-    fi
+FALLBACK_TOKENS = """@define-color flr_canvas #000000;
+@define-color flr_carbon #0a0d10;
+@define-color flr_hairline #1c2229;
+@define-color flr_accent #b4f03a;
+@define-color flr_accent_ink #000000;
+@define-color flr_moss #2a3812;
+@define-color flr_text #e2e8f0;
+@define-color flr_muted #8b949e;
+"""
 
-    exec blueman-manager
-fi
+BTCTL = shutil.which("bluetoothctl")
 
-if command -v flr-tui >/dev/null 2>&1 && command -v bluetoothctl >/dev/null 2>&1; then
-    exec flr-tui bluetoothctl
-fi
 
-die "no Bluetooth manager is installed"
+def btctl(*args, timeout=20):
+    if not BTCTL:
+        return "", 1
+    try:
+        r = subprocess.run([BTCTL, *args], capture_output=True, text=True, timeout=timeout)
+        return r.stdout + r.stderr, r.returncode
+    except Exception:
+        return "", 1
+
+
+def install_tokens():
+    provider = Gtk.CssProvider()
+    for cand in (Path.home() / ".config" / "fluorine" / "tokens.css",
+                 Path("/usr/share/fluorineos/theme/tokens.css")):
+        if cand.is_file():
+            try:
+                provider.load_from_path(str(cand))
+                Gtk.StyleContext.add_provider_for_display(
+                    Gdk.Display.get_default(), provider,
+                    Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                break
+            except GLib.Error:
+                continue
+
+
+class BtWindow(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Bluetooth")
+        self.set_default_size(460, 620)
+
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        header.set_title_widget(Gtk.Label(label="Bluetooth"))
+        toolbar.add_top_bar(header)
+
+        self.toggle_row = Adw.SwitchRow(title="Bluetooth", subtitle="Enable Bluetooth adapter")
+        out, _ = btctl("show")
+        powered = "Powered: yes" in out
+        self.toggle_row.set_active(powered)
+        self.toggle_row.connect("notify::active", self.on_toggle)
+        tg = Adw.PreferencesGroup()
+        tg.add(self.toggle_row)
+
+        self.paired_group = Adw.PreferencesGroup(title="Paired devices")
+        self.paired_box = Gtk.ListBox()
+        self.paired_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.paired_box.add_css_class("boxed-list")
+        self.paired_group.add(self.paired_box)
+
+        self.avail_group = Adw.PreferencesGroup(title="Available devices")
+        self.avail_box = Gtk.ListBox()
+        self.avail_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.avail_box.add_css_class("boxed-list")
+        self.avail_group.add(self.avail_box)
+
+        scan_btn = Gtk.Button(label="Scan (10s)")
+        scan_btn.connect("clicked", lambda *_: self.scan())
+        scan_btn.set_halign(Gtk.Align.END)
+        scan_btn.add_css_class("suggested-action")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.set_margin_top(12); box.set_margin_bottom(12)
+        box.set_margin_start(12); box.set_margin_end(12)
+        box.append(tg); box.append(scan_btn)
+        box.append(self.paired_group); box.append(self.avail_group)
+
+        scroll = Gtk.ScrolledWindow(); scroll.set_child(box)
+        toolbar.set_content(scroll); self.set_content(toolbar)
+        self.refresh()
+
+    def on_toggle(self, row, _pspec):
+        state = "on" if row.get_active() else "off"
+        btctl("power", state)
+        GLib.timeout_add(500, lambda: (self.refresh(), False)[1])
+
+    def refresh(self):
+        def worker():
+            out, _ = btctl("devices")
+            paired = []
+            for line in out.splitlines():
+                # Device XX:XX Name
+                parts = line.strip().split(" ", 2)
+                if len(parts) >= 3 and parts[0] == "Device":
+                    paired.append((parts[1], parts[2]))
+            # connected check
+            connected = set()
+            for mac, _ in paired:
+                o, _ = btctl("info", mac)
+                if "Connected: yes" in o:
+                    connected.add(mac)
+            GLib.idle_add(self.populate_paired, paired, connected)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def populate_paired(self, paired, connected):
+        while (c := self.paired_box.get_first_child()):
+            self.paired_box.remove(c)
+        for mac, name in paired:
+            row = Adw.ActionRow(title=name, subtitle=mac)
+            if mac in connected:
+                row.set_subtitle(f"{mac}  ·  Connected")
+            btn = Gtk.Button(label="Disconnect" if mac in connected else "Connect")
+            btn.add_css_class("flat")
+            if mac in connected:
+                btn.connect("clicked", lambda *_ , m=mac: self.disconnect(m))
+            else:
+                btn.connect("clicked", lambda *_ , m=mac: self.connect(m))
+            # remove button
+            rm = Gtk.Button(label="Remove")
+            rm.add_css_class("flat")
+            rm.add_css_class("destructive-action")
+            rm.connect("clicked", lambda *_ , m=mac, n=name: self.remove(m, n))
+            box = Gtk.Box(spacing=6)
+            box.append(btn); box.append(rm)
+            row.add_suffix(box)
+            self.paired_box.append(row)
+        return False
+
+    def connect(self, mac):
+        def worker():
+            btctl("connect", mac)
+            GLib.idle_add(lambda: (self.refresh(), False)[1])
+        threading.Thread(target=worker, daemon=True).start()
+
+    def disconnect(self, mac):
+        def worker():
+            btctl("disconnect", mac)
+            GLib.idle_add(lambda: (self.refresh(), False)[1])
+        threading.Thread(target=worker, daemon=True).start()
+
+    def remove(self, mac, name):
+        dialog = Adw.AlertDialog(heading=f"Remove {name}?", body="This unpairs the device.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("remove", "Remove")
+        dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.connect("response", lambda d, r: self._do_remove(mac) if r == "remove" else None)
+        dialog.present(self)
+
+    def _do_remove(self, mac):
+        def worker():
+            btctl("remove", mac)
+            GLib.idle_add(lambda: (self.refresh(), False)[1])
+        threading.Thread(target=worker, daemon=True).start()
+
+    def scan(self):
+        def worker():
+            btctl("scan", "on")
+            # scan for 10s
+            import time
+            time.sleep(10)
+            btctl("scan", "off")
+            out, _ = btctl("devices")
+            # newly discovered are in devices list too; show all not paired
+            GLib.idle_add(self.populate_scan, out)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def populate_scan(self, out):
+        # Re-run refresh to update paired; available list is best-effort
+        self.refresh()
+        return False
+
+
+class BtApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id="org.fluorineos.Bluetooth")
+
+    def do_activate(self):
+        install_tokens()
+        win = BtWindow(self)
+        win.present()
+
+
+def main():
+    BtApp().run()
+
+
+if __name__ == "__main__":
+    main()
+EOF
+chmod +x .audit/repos/fluorine-desktop/bin/flr-bt

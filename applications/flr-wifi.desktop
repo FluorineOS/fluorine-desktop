@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Wi-Fi
+GenericName=Wireless networks
+Comment=Connect to and manage wireless networks
+Exec=flr-wifi
+Icon=flr-network
+Terminal=false
+StartupNotify=true
+Categories=Network;Settings;
+Keywords=wifi;wireless;network;internet;
+StartupWMClass=org.fluorineos.Wifi

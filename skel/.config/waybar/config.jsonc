@@ -10,6 +10,7 @@
     "modules-left": ["hyprland/workspaces", "hyprland/window"],
     "modules-right": [
         "clock",
+        "custom/control",
         "custom/mode",
         "custom/system",
         "network",
@@ -48,7 +49,7 @@
         "format": "{volume}%",
         "format-muted": "MUTE",
         "tooltip-format": "Default sink volume {volume}%\nLeft-click: Audio mixer | Middle-click: Mute | Scroll: Adjust volume",
-        "on-click": "pavucontrol",
+        "on-click": "flr-audio",
         "on-click-middle": "flr-osd mute",
         "on-scroll-up": "flr-osd volume up",
         "on-scroll-down": "flr-osd volume down"
@@ -63,7 +64,7 @@
         "tooltip-format-wifi": "{essid} {signaldBm} dBm\n{ipaddr}\nLeft-click: Network settings | Right-click: Toggle Wi-Fi",
         "tooltip-format-ethernet": "{ifname}\n{ipaddr}\nLeft-click: Network settings | Right-click: Toggle Wi-Fi",
         "tooltip-format-disconnected": "No active connection\nLeft-click: Network settings | Right-click: Toggle Wi-Fi",
-        "on-click": "flr-tui nmtui",
+        "on-click": "flr-wifi",
         "on-click-right": "flr-osd wifi"
     },
 
@@ -136,6 +137,12 @@
     "clock": {
         "format": "{:%d %b  %H:%M}",
         "tooltip-format": "{:%A, %d %B %Y}\n{calendar}",
-        "on-click": "swaync-client --toggle-panel"
+        "on-click": "flr-control"
+    },
+
+    "custom/control": {
+        "format": "CC",
+        "tooltip": "Control Centre\nLeft-click: Open quick settings",
+        "on-click": "flr-control"
     }
 }

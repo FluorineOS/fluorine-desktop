@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""FluorineOS Audio.
+
+A graphical audio control panel backed by PipeWire (wpctl). Volume slider,
+mute, output and input device selection.
+"""
+
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import Adw, Gdk, GLib, Gtk
+
+WPCTL = shutil.which("wpctl")
+PACTL = shutil.which("pactl")
+
+
+def run(cmd, *args, timeout=15):
+    tool = WPCTL if cmd == "wpctl" else PACTL
+    if not tool:
+        return "", 1
+    try:
+        r = subprocess.run([tool, *args], capture_output=True, text=True, timeout=timeout)
+        return r.stdout + r.stderr, r.returncode
+    except Exception:
+        return "", 1
+
+
+def install_tokens():
+    provider = Gtk.CssProvider()
+    for cand in (Path.home() / ".config" / "fluorine" / "tokens.css",
+                 Path("/usr/share/fluorineos/theme/tokens.css")):
+        if cand.is_file():
+            try:
+                provider.load_from_path(str(cand))
+                Gtk.StyleContext.add_provider_for_display(
+                    Gdk.Display.get_default(), provider,
+                    Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                break
+            except GLib.Error:
+                continue
+
+
+class AudioWindow(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Audio")
+        self.set_default_size(460, 520)
+
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        header.set_title_widget(Gtk.Label(label="Audio"))
+        toolbar.add_top_bar(header)
+
+        # Output volume
+        self.vol_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 150, 1)
+        self.vol_scale.set_draw_value(True)
+        self.vol_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.vol_scale.connect("value-changed", self.on_volume_changed)
+        vol_row = Adw.PreferencesRow()
+        vol_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        vol_box.set_margin_top(8); vol_box.set_margin_bottom(8)
+        vol_box.set_margin_start(12); vol_box.set_margin_end(12)
+        vol_box.append(Gtk.Label(label="Output volume", xalign=0))
+        vol_box.append(self.vol_scale)
+        vol_row.set_child(vol_box)
+
+        self.mute_switch = Adw.SwitchRow(title="Mute output")
+        self.mute_switch.connect("notify::active", self.on_mute_changed)
+
+        out_group = Adw.PreferencesGroup(title="Output")
+        out_group.add(vol_row)
+        out_group.add(self.mute_switch)
+
+        # Output devices
+        self.out_devices_group = Adw.PreferencesGroup(title="Output devices")
+        self.out_devices_box = Gtk.ListBox()
+        self.out_devices_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.out_devices_box.add_css_class("boxed-list")
+        self.out_devices_group.add(self.out_devices_box)
+
+        # Input devices
+        self.in_devices_group = Adw.PreferencesGroup(title="Input devices")
+        self.in_devices_box = Gtk.ListBox()
+        self.in_devices_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.in_devices_box.add_css_class("boxed-list")
+        self.in_devices_group.add(self.in_devices_box)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.set_margin_top(12); box.set_margin_bottom(12)
+        box.set_margin_start(12); box.set_margin_end(12)
+        box.append(out_group)
+        box.append(self.out_devices_group)
+        box.append(self.in_devices_group)
+
+        scroll = Gtk.ScrolledWindow(); scroll.set_child(box)
+        toolbar.set_content(scroll); self.set_content(toolbar)
+
+        self.refresh()
+
+    def refresh(self):
+        def worker():
+            # volume + mute
+            out, _ = run("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@")
+            vol = 100.0
+            muted = False
+            for tok in out.split():
+                if tok.endswith("%"):
+                    try:
+                        vol = float(tok.strip("%")) * 100.0 / 100.0 * 100
+                    except ValueError:
+                        pass
+                if "[MUTED]" in tok or "MUTED" in out.upper():
+                    muted = True
+            # parse "Volume: 0.50" style
+            try:
+                if "Volume:" in out:
+                    val = out.split("Volume:")[1].split()[0]
+                    vol = float(val) * 100.0
+            except Exception:
+                pass
+            # devices
+            sinks_out, _ = run("wpctl", "status")
+            sinks = []
+            sources = []
+            in_sinks = False
+            in_sources = False
+            for line in sinks_out.splitlines():
+                s = line.strip()
+                if "Sinks:" in s:
+                    in_sinks = True; in_sources = False; continue
+                if "Sources:" in s:
+                    in_sinks = False; in_sources = True; continue
+                if "Filters:" in s or "Streams:" in s:
+                    in_sinks = False; in_sources = False; continue
+                # lines like " * 42. Name [vol: 0.50]"
+                if s.startswith("*") or (s and s[0].isdigit()):
+                    cleaned = s.lstrip("* ").strip()
+                    # extract id and name
+                    parts = cleaned.split(".", 1)
+                    if len(parts) == 2:
+                        dev_id = parts[0].strip()
+                        name = parts[1].strip()
+                        # strip trailing [vol...]
+                        if "[" in name:
+                            name = name.split("[")[0].strip()
+                        if in_sinks:
+                            sinks.append((dev_id, name, s.startswith("*")))
+                        elif in_sources:
+                            sources.append((dev_id, name, s.startswith("*")))
+            GLib.idle_add(self.apply_state, vol, muted, sinks, sources)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def apply_state(self, vol, muted, sinks, sources):
+        self.vol_scale.set_value(vol)
+        self.mute_switch.set_active(muted)
+        # populate sinks
+        while (c := self.out_devices_box.get_first_child()):
+            self.out_devices_box.remove(c)
+        for dev_id, name, active in sinks:
+            row = Adw.ActionRow(title=name, subtitle=f"ID {dev_id}")
+            if active:
+                row.add_prefix(Gtk.Image.new_from_icon_name("audio-speakers-symbolic"))
+            btn = Gtk.Button(label="Use")
+            btn.add_css_class("flat")
+            btn.connect("clicked", lambda *_ , d=dev_id: self.set_default_sink(d))
+            row.add_suffix(btn)
+            self.out_devices_box.append(row)
+        while (c := self.in_devices_box.get_first_child()):
+            self.in_devices_box.remove(c)
+        for dev_id, name, active in sources:
+            row = Adw.ActionRow(title=name, subtitle=f"ID {dev_id}")
+            btn = Gtk.Button(label="Use")
+            btn.add_css_class("flat")
+            btn.connect("clicked", lambda *_ , d=dev_id: self.set_default_source(d))
+            row.add_suffix(btn)
+            self.in_devices_box.append(row)
+        return False
+
+    def on_volume_changed(self, scale):
+        val = scale.get_value() / 100.0
+        def worker():
+            run("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{val:.2f}")
+        threading.Thread(target=worker, daemon=True).start()
+
+    def on_mute_changed(self, row, _pspec):
+        state = "1" if row.get_active() else "0"
+        def worker():
+            run("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", state)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def set_default_sink(self, dev_id):
+        def worker():
+            run("wpctl", "set-default", dev_id)
+            GLib.idle_add(lambda: (self.refresh(), False)[1])
+        threading.Thread(target=worker, daemon=True).start()
+
+    def set_default_source(self, dev_id):
+        def worker():
+            run("wpctl", "set-default", dev_id)
+            GLib.idle_add(lambda: (self.refresh(), False)[1])
+        threading.Thread(target=worker, daemon=True).start()
+
+
+class AudioApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id="org.fluorineos.Audio")
+
+    def do_activate(self):
+        install_tokens()
+        win = AudioWindow(self)
+        win.present()
+
+
+def main():
+    AudioApp().run()
+
+
+if __name__ == "__main__":
+    main()
+EOF
+chmod +x .audit/repos/fluorine-desktop/bin/flr-audio

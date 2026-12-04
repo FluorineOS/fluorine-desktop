@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Bluetooth
+GenericName=Bluetooth devices
+Comment=Pair and manage Bluetooth devices
+Exec=flr-bt
+Icon=flr-bluetooth
+Terminal=false
+StartupNotify=true
+Categories=HardwareSettings;Settings;
+Keywords=bluetooth;pair;devices;
+StartupWMClass=org.fluorineos.Bluetooth
