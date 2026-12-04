@@ -31,18 +31,17 @@ second copy of the palette.
 
 ## Install
 
-Add the signing key and APT repository, enable `trixie-backports`, and install the
-package:
+On an existing FluorineOS system, enable Debian's signed `trixie-backports`
+archive and install the package:
 
 ```sh
-sudo apt-get install fluorine-keyring
-echo 'deb http://deb.debian.org/debian trixie-backports main' \
+echo 'deb https://deb.debian.org/debian trixie-backports main' \
   | sudo tee /etc/apt/sources.list.d/trixie-backports.list
 
 sudo tee /etc/apt/preferences.d/fluorineos-backports.pref >/dev/null <<'EOF'
 Package: hyprland* hypridle* hyprlock* libaquamarine* libhypr* xdg-desktop-portal-hyprland wayland-protocols libxkbcommon* libxkbregistry0
-Pin: release n=trixie-backports
-Pin-Priority: 900
+Pin: release o=Debian Backports,n=trixie-backports
+Pin-Priority: 100
 EOF
 
 sudo apt-get update
