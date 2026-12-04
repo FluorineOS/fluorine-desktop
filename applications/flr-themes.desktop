@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Fluorine Themes
+GenericName=Theme manager
+Comment=Preview and apply FluorineOS theme packs
+Exec=flr-themes
+Icon=preferences-desktop-theme
+Terminal=false
+StartupNotify=true
+Categories=Settings;DesktopSettings;
+Keywords=theme;appearance;colors;tokens;
+StartupWMClass=org.fluorineos.Themes

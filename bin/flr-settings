@@ -2017,7 +2017,19 @@ class SettingsWindow(Adw.ApplicationWindow):
         note.add_css_class("panel-note")
         theme_panel.append(note)
 
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn = Gtk.Button(label="Open Fluorine Themes")
+        btn.add_css_class("action")
+        btn.set_cursor_from_name("pointer")
+        btn.connect("clicked", lambda *_: self.launch_themes())
+        row.append(btn)
+        theme_panel.append(row)
+
         self.refreshers["personalization"] = lambda: None
+
+    def launch_themes(self):
+        import subprocess
+        subprocess.Popen(["flr-themes"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def apply_theme(self, name):
         import subprocess

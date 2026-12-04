@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""FluorineOS Themes — preview and apply complete theme token sets.
+
+Reads the installed theme packs (meta.json + tokens.json) and lets the user
+preview colour palettes, geometry and typography before applying a theme via
+flr-theme. Applying a theme propagates to GTK, Qt, Waybar, SwayNC, Fuzzel,
+Kitty, Hyprland and hyprlock.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import Adw, Gdk, GLib, Gtk
+
+THEME_ROOTS = [
+    Path("/usr/share/fluorineos/themes"),
+    Path.home() / ".local/share/fluorineos/themes",
+    Path("/mnt/c/Users/gowth/.freebuff/worktrees/208f9088/FluorineOS/.audit/repos/fluorine-artwork/theme/themes"),
+]
+
+
+def theme_roots():
+    out = []
+    for root in THEME_ROOTS:
+        if root.is_dir():
+            out.append(root)
+    return out
+
+
+def list_themes():
+    names = set()
+    for root in theme_roots():
+        for child in root.iterdir():
+            if child.is_dir() and (child / "meta.json").is_file():
+                names.add(child.name)
+    return sorted(names)
+
+
+def load_theme(name):
+    for root in theme_roots():
+        d = root / name
+        if d.is_dir() and (d / "meta.json").is_file():
+            meta = json.loads((d / "meta.json").read_text())
+            tokens = json.loads((d / "tokens.json").read_text())
+            return meta, tokens, d
+    return None, None, None
+
+
+def current_theme():
+    try:
+        out = subprocess.run(["flr-theme", "status"], capture_output=True, text=True)
+        name = (out.stdout or "").strip()
+        if name:
+            return name
+    except Exception:
+        pass
+    state = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "fluorine/theme"
+    if state.is_file():
+        return state.read_text().strip()
+    return "fluorine"
+
+
+def apply_theme(name):
+    subprocess.run(["flr-theme", "set", name], check=False)
+
+
+def install_tokens():
+    provider = Gtk.CssProvider()
+    for cand in (Path.home() / ".config" / "fluorine" / "tokens.css",
+                 Path("/usr/share/fluorineos/theme/tokens.css")):
+        if cand.is_file():
+            try:
+                provider.load_from_path(str(cand))
+                Gtk.StyleContext.add_provider_for_display(
+                    Gdk.Display.get_default(), provider,
+                    Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                break
+            except GLib.Error:
+                continue
+
+
+class ThemePreview(Gtk.Box):
+    def __init__(self):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.set_margin_top(8)
+        self.set_margin_bottom(8)
+        self.set_margin_start(8)
+        self.set_margin_end(8)
+
+        self.name_label = Gtk.Label(label="", xalign=0)
+        self.name_label.add_css_class("title-2")
+        self.append(self.name_label)
+
+        self.desc_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.desc_label.add_css_class("dim-label")
+        self.append(self.desc_label)
+
+        self.swatch_box = Gtk.FlowBox()
+        self.swatch_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.swatch_box.set_homogeneous(True)
+        self.swatch_box.set_column_spacing(6)
+        self.swatch_box.set_row_spacing(6)
+        self.swatch_box.set_max_children_per_line(4)
+        self.append(self.swatch_box)
+
+        self.info = Gtk.Label(label="", xalign=0, wrap=True)
+        self.info.add_css_class("caption")
+        self.append(self.info)
+
+    def set_theme(self, name):
+        meta, tokens, _ = load_theme(name)
+        if not meta:
+            self.name_label.set_label(name)
+            self.desc_label.set_label("Theme data unavailable")
+            return
+        self.name_label.set_label(meta.get("name", name))
+        self.desc_label.set_label(meta.get("description", ""))
+
+        # clear swatches
+        while True:
+            child = self.swatch_box.get_first_child()
+            if child is None:
+                break
+            self.swatch_box.remove(child)
+
+        color = (tokens or {}).get("color", {})
+        for key in ("canvas", "carbon", "hairline", "accent", "text", "muted",
+                    "success", "warning", "error"):
+            val = color.get(key)
+            if not val:
+                continue
+            tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            swatch = Gtk.Box()
+            swatch.set_size_request(48, 32)
+            swatch.add_css_class("card")
+            # color via css
+            css = f"background-color: {val}; border-radius: 4px;"
+            prov = Gtk.CssProvider()
+            prov.load_from_data(css.encode())
+            swatch.get_style_context().add_provider(prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            tile.append(swatch)
+            lbl = Gtk.Label(label=key, xalign=0.5)
+            lbl.add_css_class("caption")
+            tile.append(lbl)
+            self.swatch_box.append(tile)
+
+        geo = (tokens or {}).get("geometry", {})
+        typ = (tokens or {}).get("type", {})
+        motion = (tokens or {}).get("motion", {})
+        self.info.set_label(
+            f"radius {geo.get('radius')}px · bar {geo.get('bar_height_px')}px · "
+            f"body {typ.get('body_px')}px · accent {color.get('accent')} · "
+            f"surface {motion.get('surface_ms')}ms"
+        )
+
+
+class ThemesWindow(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Fluorine Themes")
+        self.set_default_size(760, 560)
+        self.set_size_request(640, 480)
+
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        header.set_title_widget(Adw.WindowTitle(title="Fluorine Themes",
+                                               subtitle="Preview and apply theme packs"))
+        toolbar.add_top_bar(header)
+
+        split = Adw.NavigationSplitView()
+        split.set_min_sidebar_width(180)
+        split.set_max_sidebar_width(240)
+        split.set_sidebar_width_fraction(0.32)
+
+        # sidebar list
+        sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sidebar_box.set_margin_top(8)
+        sidebar_box.set_margin_start(8)
+        sidebar_box.set_margin_end(8)
+        sidebar_box.set_margin_bottom(8)
+
+        current = current_theme()
+        current_label = Gtk.Label(label=f"Active: {current}", xalign=0)
+        current_label.add_css_class("dim-label")
+        sidebar_box.append(current_label)
+        self.current_label = current_label
+
+        self.list_box = Gtk.ListBox()
+        self.list_box.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.list_box.add_css_class("boxed-list")
+        sidebar_box.append(self.list_box)
+
+        scroll_side = Gtk.ScrolledWindow()
+        scroll_side.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll_side.set_child(sidebar_box)
+
+        split.set_sidebar(Adw.NavigationPage(child=scroll_side, title="Themes"))
+
+        # content
+        content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        content_box.set_margin_top(12)
+        content_box.set_margin_start(12)
+        content_box.set_margin_end(12)
+        content_box.set_margin_bottom(12)
+
+        self.preview = ThemePreview()
+        content_box.append(self.preview)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.apply_btn = Gtk.Button(label="Apply theme")
+        self.apply_btn.add_css_class("suggested-action")
+        self.apply_btn.connect("clicked", self.on_apply)
+        btn_row.append(self.apply_btn)
+
+        self.status = Gtk.Label(label="", xalign=0)
+        self.status.add_css_class("dim-label")
+        btn_row.append(self.status)
+        content_box.append(btn_row)
+
+        scroll_content = Gtk.ScrolledWindow()
+        scroll_content.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll_content.set_child(content_box)
+        split.set_content(Adw.NavigationPage(child=scroll_content, title="Preview"))
+
+        toolbar.set_content(split)
+        self.set_content(toolbar)
+
+        self.selected = None
+        self.populate()
+        self.list_box.connect("row-selected", self.on_select)
+
+        # select current
+        for i, name in enumerate(self.names):
+            if name == current:
+                self.list_box.select_row(self.list_box.get_row_at_index(i))
+                break
+        if self.list_box.get_selected_row() is None and self.names:
+            self.list_box.select_row(self.list_box.get_row_at_index(0))
+
+    def populate(self):
+        self.names = list_themes()
+        for name in self.names:
+            meta, _, _ = load_theme(name)
+            title = meta.get("name", name) if meta else name
+            row = Adw.ActionRow(title=title, subtitle=name)
+            self.list_box.append(row)
+
+    def on_select(self, _lb, row):
+        if row is None:
+            return
+        idx = row.get_index()
+        if idx < 0 or idx >= len(self.names):
+            return
+        self.selected = self.names[idx]
+        self.preview.set_theme(self.selected)
+        self.status.set_label("")
+
+    def on_apply(self, *_):
+        if not self.selected:
+            return
+        apply_theme(self.selected)
+        self.status.set_label(f"Applied {self.selected}")
+        self.current_label.set_label(f"Active: {self.selected}")
+
+
+class ThemesApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id="org.fluorineos.Themes")
+
+    def do_activate(self):
+        install_tokens()
+        provider = Gtk.CssProvider()
+        # no extra css needed
+        win = self.get_active_window()
+        if win is None:
+            win = ThemesWindow(self)
+        win.present()
+
+
+def main(argv):
+    return ThemesApp().run(argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(__import__("sys").argv))
+EOF
