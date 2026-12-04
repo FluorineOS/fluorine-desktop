@@ -82,6 +82,27 @@ hl.config({
     },
 })
 
+-- Display resolution and scaling adaptation
+-- Fallback rule for every output that has no explicit rule: preferred mode,
+-- automatic placement, unity scale. Hyprland applies the closest matching
+-- rule per display, so this covers internal and external panels alike.
+-- This rule must come before any explicit hl.monitor() rules.
+hl.monitor({
+    output   = "",
+    mode     = "preferred",
+    position = "auto",
+    scale    = 1,
+})
+
+-- HiDPI panel support: uncomment and adjust for your display.
+-- These rules take precedence over the fallback above.
+-- hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1.25 })
+-- hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1.5 })
+
+-- Laptop mode: optimized for panel use with closer pointer tracking
+-- Desktop mode: optimized for larger setups
+-- Local overrides in ~/.config/hypr/local.lua can reconfigures these at any time
+
 -- Dwindle keeps the split direction of the window it replaced. Without this,
 -- closing a window reshuffles the whole tree, which makes keyboard resizing
 -- feel unpredictable.
@@ -109,6 +130,11 @@ hl.config({
 hl.config({
     input = {
         follow_mouse = 1,
+
+-- Laptop mode: optimized for panel use with closer pointer tracking
+-- Desktop mode: optimized for larger setups
+-- Local overrides in ~/.config/hypr/local.lua can reconfigures these at any time
+
         sensitivity  = 0,
 
         touchpad = {
