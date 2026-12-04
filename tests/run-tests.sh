@@ -1442,6 +1442,38 @@ test_doctor_export_is_redacted() {
     fi
 }
 
+test_doctor_reports_generated_os_version() {
+    local dir output expected_version
+    dir=$(new_case doctor-version)
+    expected_version=$(bash -c '. /etc/os-release; printf "%s" "${VERSION_ID:-${VERSION:-unknown}}"')
+
+    output=$(
+        PATH="${dir}/bin:${PATH}" \
+            HOME="${dir}/home" \
+            XDG_STATE_HOME="${dir}/state" \
+            bash "${repo_root}/bin/flr-doctor" --offline 2>&1 || true
+    )
+
+    if ! grep -Fqx "FluorineOS diagnostics ${expected_version}" <<<"${output}"; then
+        fail_test "flr-doctor OS version" "the report does not use /etc/os-release VERSION_ID"
+    else
+        pass_test "flr-doctor reports the generated OS version"
+    fi
+}
+
+test_desktop_configs_do_not_pin_os_version() {
+    local kitty hyprland
+    kitty="${repo_root}/skel/.config/kitty/kitty.conf"
+    hyprland="${repo_root}/skel/.config/hypr/hyprland.lua"
+
+    if grep -Eq '^# FluorineOS [0-9]+\.[0-9]+\.[0-9]+' "${kitty}" ||
+        grep -Eq '^-- FluorineOS [0-9]+\.[0-9]+\.[0-9]+' "${hyprland}"; then
+        fail_test "desktop OS version literals" "a shipped config contains a pinned FluorineOS version"
+    else
+        pass_test "desktop configs do not pin the FluorineOS version"
+    fi
+}
+
 test_doctor_is_read_only() {
     local dir log files
     dir=$(new_case doctor-readonly)
@@ -1552,6 +1584,8 @@ test_config_motion
 test_config_defaults
 test_python_helpers
 test_doctor_export_is_redacted
+test_doctor_reports_generated_os_version
+test_desktop_configs_do_not_pin_os_version
 test_doctor_is_read_only
 test_doctor_reports_failed_units
 test_doctor_refuses_overwrite
