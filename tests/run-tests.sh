@@ -1561,6 +1561,12 @@ test_desktop_feature_defaults() {
         fail_test "Fcitx5 opt-in" "the flag or required environment setup is missing"
     fi
 
+    if grep -Fq 'hl.env("MOZ_ENABLE_WAYLAND", "1")' "${hyprland}"; then
+        pass_test "Firefox uses the native Wayland backend"
+    else
+        fail_test "Firefox Wayland backend" "MOZ_ENABLE_WAYLAND is not enabled"
+    fi
+
     if grep -Fq 'clipman restore' "${hyprland}" &&
         grep -Fq 'wl-paste -t text --watch clipman store' "${hyprland}" &&
         grep -Fq 'wl-paste --watch cliphist store' "${hyprland}"; then

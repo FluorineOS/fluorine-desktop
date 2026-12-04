@@ -10,7 +10,8 @@ Package: fluorine-desktop
 Architecture: all
 Depends: hyprland, hypridle, hyprlock, waybar, kitty, fuzzel,
  sway-notification-center, swaybg, grim, slurp, wl-clipboard, cliphist,
- clipman, brightnessctl, brightness-udev, wf-recorder, mesa-vulkan-drivers,
+ clipman, brightnessctl, brightness-udev, wf-recorder, mesa-utils,
+ mesa-vulkan-drivers,
  fonts-noto-cjk, fcitx5, fcitx5-frontend-all, fcitx5-config-qt,
  fcitx5-chinese-addons, fcitx5-mozc, fcitx5-hangul,
  wireplumber, pipewire-alsa, jq, libnotify-bin,

@@ -166,6 +166,9 @@ hl.env("QT_QPA_PLATFORMTHEME", "qt6ct")
 -- rather than falling back to XWayland.
 hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
 
+-- Firefox uses its native Wayland backend when installed from the store.
+hl.env("MOZ_ENABLE_WAYLAND", "1")
+
 -- Cursor theme and size, shared by Wayland and XWayland clients.
 hl.env("XCURSOR_THEME", "Adwaita")
 hl.env("XCURSOR_SIZE", "24")
