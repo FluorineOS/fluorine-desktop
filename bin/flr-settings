@@ -845,6 +845,7 @@ class SettingsWindow(Adw.ApplicationWindow):
             ("system", "System", "flr-monitor-symbolic"),
             ("personalization", "Personalization", "preferences-desktop-theme-symbolic"),
             ("storage", "Storage", "drive-harddisk-symbolic"),
+            ("defaultapps", "Default Apps", "applications-other-symbolic"),
             ("developer", "Developer", "applications-development-symbolic"),
             ("about", "About", "help-about-symbolic"),
         ]
@@ -901,6 +902,7 @@ class SettingsWindow(Adw.ApplicationWindow):
         self.build_system()
         self.build_personalization()
         self.build_storage()
+        self.build_defaultapps()
         self.build_developer()
         self.build_about()
 
@@ -1639,12 +1641,18 @@ class SettingsWindow(Adw.ApplicationWindow):
         self.guarded(refresh)
 
     def open_nmtui(self):
+        if available("flr-wifi"):
+            launch_float("flr-wifi", 460, 620)
+            return
         if not available("nmtui"):
             self.toast("nmtui is not installed")
             return
         launch_terminal("nmtui")
 
     def open_bluetooth(self):
+        if available("flr-bt"):
+            launch_float("flr-bt", 460, 620)
+            return
         if available("bluetui"):
             launch_terminal("bluetui")
             return
@@ -1721,6 +1729,9 @@ class SettingsWindow(Adw.ApplicationWindow):
         self.refresh_audio()
 
     def open_mixer(self):
+        if available("flr-audio"):
+            launch_float("flr-audio", 460, 520)
+            return
         if not available("pavucontrol"):
             self.toast("pavucontrol is not installed")
             return
@@ -2015,6 +2026,40 @@ class SettingsWindow(Adw.ApplicationWindow):
             self.toast(f"Theme set to {name}")
         except Exception as exc:
             self.toast(f"Theme change failed: {exc}")
+
+    def build_defaultapps(self):
+        page = self.page("defaultapps")
+        panel = self.panel(page, "Default applications",
+                          "Current default handlers for common file types. "
+                          "Change them with xdg-mime or your file manager.")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        panel.append(box)
+        self.defaultapps_box = box
+        self.refreshers["defaultapps"] = self.refresh_defaultapps
+        self.refresh_defaultapps()
+
+    def refresh_defaultapps(self):
+        while True:
+            child = self.defaultapps_box.get_first_child()
+            if child is None:
+                break
+            self.defaultapps_box.remove(child)
+        import subprocess
+        types = [
+            ("Text", "text/plain"),
+            ("Images", "image/png"),
+            ("PDF", "application/pdf"),
+            ("HTML", "text/html"),
+            ("Archives", "application/zip"),
+            ("Video", "video/mp4"),
+            ("Audio", "audio/mpeg"),
+        ]
+        for label, mime in types:
+            out = subprocess.run(["xdg-mime", "query", "default", mime],
+                                 capture_output=True, text=True)
+            handler = (out.stdout or "").strip() or "(none)"
+            row = self.row(self.defaultapps_box, label, mime)
+            row.append(self.value_label(handler))
 
     def build_storage(self):
         page = self.page("storage")
