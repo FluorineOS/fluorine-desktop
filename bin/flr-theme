@@ -96,6 +96,73 @@ apply_tokens() {
         grep -q 'fluorine/tokens.css' "${swaync_style}" 2>/dev/null || true
     fi
 
+    # Kitty: rewrite the colour lines in place so font and padding settings the
+    # user may have changed are preserved. Missing keys are appended.
+    if [ -f "${config_dir}/kitty/kitty.conf" ]; then
+        python3 - "${dir}/tokens.json" "${config_dir}/kitty/kitty.conf" <<'PY' || true
+import json
+import os
+import sys
+
+src, dst = sys.argv[1], sys.argv[2]
+colors = json.load(open(src))["color"]
+
+mapping = {
+    "background": colors["canvas"],
+    "foreground": colors["text"],
+    "cursor": colors["accent"],
+    "cursor_text_color": colors["accent_ink"],
+    "selection_background": colors["moss"],
+    "selection_foreground": colors["accent"],
+    "url_color": colors["accent"],
+    "active_border_color": colors["hairline"],
+    "inactive_border_color": colors["hairline"],
+    "active_tab_background": colors["carbon"],
+    "active_tab_foreground": colors["accent"],
+    "inactive_tab_background": colors["canvas"],
+    "inactive_tab_foreground": colors["muted"],
+}
+
+try:
+    with open(dst, encoding="utf-8") as handle:
+        lines = handle.read().splitlines()
+except OSError:
+    lines = []
+
+seen = set()
+out = []
+for line in lines:
+    stripped = line.strip()
+    if stripped and not stripped.startswith("#") and " " in stripped:
+        key = stripped.split(None, 1)[0]
+        if key in mapping:
+            out.append(f"{key} {mapping[key]}")
+            seen.add(key)
+            continue
+    out.append(line)
+
+for key, value in mapping.items():
+    if key not in seen:
+        out.append(f"{key} {value}")
+
+# Drop trailing blank lines, then ensure a single trailing newline.
+while out and out[-1] == "":
+    out.pop()
+out.append("")
+
+tmp = dst + ".tmp"
+try:
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(out))
+    os.replace(tmp, dst)
+except OSError:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+PY
+    fi
+
     # Hyprland border color: replace the active border rgba if a marker exists.
     if [ -f "${hyprland_conf}" ]; then
         accent=$(python3 - 2>/dev/null <<PY || true
