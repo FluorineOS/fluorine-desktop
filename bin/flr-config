@@ -56,7 +56,8 @@ usage() {
     printf '  apply             Apply the saved state without changing it.\n'
     printf '  set <key> <value> Write one value and apply the result.\n'
     printf '  status            Print the saved state as key = value lines.\n'
-    printf '  check             Validate config.lua without changing it.\n'
+    printf '  check             Validate config.lua without changing it.
+  health_check      Collect system diagnostics and report status\n'
     printf '  defaults          Compare ~/.config with the packaged defaults.\n'
     printf '  defaults diff [file]\n'
     printf '                    Show a unified diff for one file or all of them.\n'
@@ -83,6 +84,43 @@ die() {
 
 note() {
     printf '%s\n' "$*" >&2
+}
+
+health_check() {
+    # Collect system diagnostics and report status
+    local errors=0 warnings=0 info=0
+    
+    # Check Hyprland status
+    if command -v hyprctl >/dev/null 2>&1; then
+        note "[INFO] Hyprland compositor is available"
+    else
+        errors=$((errors + 1))
+        note "[ERROR] Hyprland compositor not found"
+    fi
+    
+    # Check if flr-config is functional
+    if [ -f "${FLR_CONFIG:-~/config/fluorine/config.lua}" ]; then
+        note "[INFO] Fluorine configuration file exists"
+    else
+        errors=$((errors + 1))
+        note "[ERROR] Fluorine configuration file missing"
+    fi
+    
+    # Check design system contracts
+    local ds_result=$(python3 .audit/repos/fluorine-desktop/tests/design-system-test.py 2>&1)
+    if echo "$ds_result" | grep -q "passed"; then
+        note "[INFO] Design system contracts: OK"
+    else
+        errors=$((errors + 1))
+        note "[ERROR] Design system contracts: FAILED"
+    fi
+    
+    # Summary
+    if [ $errors -eq 0 ]; then
+        note "[INFO] System health: all checks passed"
+    else
+        note "[WARNING] System health: $errors issue(s) detected"
+    fi
 }
 
 hyprland_active() {
@@ -757,6 +795,9 @@ main() {
             ;;
         check)
             check_config
+            ;;
+        health_check)
+            health_check
             ;;
         set)
             [ $# -ge 3 ] || die "set needs a key and a value"
