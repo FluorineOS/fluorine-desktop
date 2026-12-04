@@ -845,6 +845,8 @@ class SettingsWindow(Adw.ApplicationWindow):
             ("system", "System", "flr-monitor-symbolic"),
             ("personalization", "Personalization", "preferences-desktop-theme-symbolic"),
             ("storage", "Storage", "drive-harddisk-symbolic"),
+            ("multitasking", "Multitasking", "view-grid-symbolic"),
+            ("optional", "Optional Features", "system-software-install-symbolic"),
             ("defaultapps", "Default Apps", "applications-other-symbolic"),
             ("developer", "Developer", "applications-development-symbolic"),
             ("about", "About", "help-about-symbolic"),
@@ -902,6 +904,8 @@ class SettingsWindow(Adw.ApplicationWindow):
         self.build_system()
         self.build_personalization()
         self.build_storage()
+        self.build_multitasking()
+        self.build_optional()
         self.build_defaultapps()
         self.build_developer()
         self.build_about()
@@ -2072,6 +2076,108 @@ class SettingsWindow(Adw.ApplicationWindow):
             handler = (out.stdout or "").strip() or "(none)"
             row = self.row(self.defaultapps_box, label, mime)
             row.append(self.value_label(handler))
+
+    def build_multitasking(self):
+        page = self.page("multitasking")
+        panel = self.panel(page, "Multitasking",
+                          "Window management and workspace behaviour. "
+                          "Hyprland settings live in ~/.config/hypr/hyprland.lua.")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        panel.append(box)
+
+        # read a few hyprland values
+        conf = Path.home() / ".config" / "hypr" / "hyprland.lua"
+        text = conf.read_text() if conf.is_file() else ""
+        gaps_in = self._grep_value(text, "gaps_in")
+        gaps_out = self._grep_value(text, "gaps_out")
+        border = self._grep_value(text, "border_size")
+        for title, value in (("Inner gaps", gaps_in), ("Outer gaps", gaps_out),
+                            ("Border size", border)):
+            row = self.row(box, title)
+            row.append(self.value_label(value or "(default)"))
+
+        self.action_row(panel, [
+            ("Open Hyprland config", self.open_hypr_config, True),
+            ("Reload Hyprland", self.reload_hyprland, False),
+        ])
+        note = Gtk.Label(
+            label="Edit gaps, animations, and workspace rules in the Hyprland "
+            "config, then reload. Tiling, floating and fullscreen toggles are "
+            "bound to Super+T, Super+F and Super+Shift+F.",
+            xalign=0, wrap=True,
+        )
+        note.add_css_class("panel-note")
+        panel.append(note)
+        self.refreshers["multitasking"] = lambda: None
+
+    def _grep_value(self, text, key):
+        import re
+        m = re.search(r"\b" + re.escape(key) + r"\s*=\s*([^\n,]+)", text)
+        return m.group(1).strip() if m else ""
+
+    def open_hypr_config(self):
+        conf = Path.home() / ".config" / "hypr" / "hyprland.lua"
+        editor = os.environ.get("EDITOR", "")
+        if shutil.which("kitty"):
+            subprocess.Popen(["kitty", str(conf)])
+        else:
+            self.toast("No terminal available to open the config")
+
+    def reload_hyprland(self):
+        if shutil.which("hyprctl"):
+            subprocess.run(["hyprctl", "reload"], check=False)
+            self.toast("Hyprland reloaded")
+        else:
+            self.toast("hyprctl not available")
+
+    def build_optional(self):
+        page = self.page("optional")
+        panel = self.panel(page, "Optional features",
+                          "Optional applications. Installed ones launch; missing "
+                          "ones can be installed from Fluorine Software.")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        panel.append(box)
+        self.optional_box = box
+        self.refreshers["optional"] = self.refresh_optional
+        self.refresh_optional()
+
+        self.action_row(panel, [("Open Fluorine Software", self.open_store, True)])
+
+    def refresh_optional(self):
+        while True:
+            child = self.optional_box.get_first_child()
+            if child is None:
+                break
+            self.optional_box.remove(child)
+        apps = [
+            ("Fluorine Code Assistant", "flr-code", "opencode"),
+            ("Fluorine Store", "flr-store", "flr-store"),
+            ("Fluorine Themes", "flr-themes", "flr-themes"),
+            ("Fluorine Wallet", "flr-wallet", "flr-wallet"),
+        ]
+        for title, binary, check in apps:
+            installed = shutil.which(check) is not None
+            row = self.row(self.optional_box, title,
+                          "Installed" if installed else "Not installed")
+            if installed:
+                btn = Gtk.Button(label="Launch")
+                btn.set_cursor_from_name("pointer")
+                btn.connect("clicked", lambda _b, b=binary: self.launch_bin(b))
+                row.append(btn)
+            else:
+                row.append(self.value_label("available via installer/Software"))
+
+    def launch_bin(self, binary):
+        if shutil.which(binary):
+            subprocess.Popen([binary], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            self.toast(f"{binary} is not installed")
+
+    def open_store(self):
+        if shutil.which("flr-store"):
+            subprocess.Popen(["flr-store"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            self.toast("Fluorine Software is not installed")
 
     def build_storage(self):
         page = self.page("storage")
