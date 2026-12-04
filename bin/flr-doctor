@@ -14,7 +14,6 @@ set -euo pipefail
 # instance signature. Nothing is uploaded by this program.
 
 readonly program="flr-doctor"
-readonly version="0.0.1"
 readonly rule="--------------------------------------------------------------------------"
 readonly apt_repo_url="https://fluorineos.github.io/apt-repo"
 
@@ -174,18 +173,24 @@ failed_units() {
 }
 
 build_report() {
-    printf 'FluorineOS diagnostics %s\n' "${version}"
+    local pretty_name="unknown"
+    local os_version="unknown"
+    local version_codename="unknown"
+    local PRETTY_NAME VERSION VERSION_ID VERSION_CODENAME
 
-    section "OS and boot"
-
-    pretty_name="unknown"
     if [[ -r /etc/os-release ]]; then
         # shellcheck disable=SC1091
         source /etc/os-release
         pretty_name="${PRETTY_NAME:-unknown}"
+        os_version="${VERSION_ID:-${VERSION:-unknown}}"
+        version_codename="${VERSION_CODENAME:-unknown}"
     fi
+
+    printf 'FluorineOS diagnostics %s\n' "${os_version}"
+
+    section "OS and boot"
     tagged OK "Distribution" "${pretty_name}"
-    tagged INFO "Debian base" "${VERSION_CODENAME:-unknown}"
+    tagged INFO "Debian base" "${version_codename}"
     tagged INFO "Architecture" "$(dpkg --print-architecture 2>/dev/null || uname -m 2>/dev/null || printf 'unknown')"
     tagged OK "Kernel" "$(uname -r 2>/dev/null || printf 'unknown')"
     tagged INFO "Hostname" "$(uname -n 2>/dev/null || printf 'unknown')"
