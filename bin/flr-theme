@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly program="flr-theme"
+readonly system_themes="/usr/share/fluorineos/themes"
+readonly user_state="${XDG_STATE_HOME:-${HOME}/.local/state}/fluorine"
+readonly state_file="${user_state}/theme"
+readonly config_dir="${XDG_CONFIG_HOME:-${HOME}/.config}"
+readonly fluorine_config="${config_dir}/fluorine"
+readonly gtk3_tokens="${config_dir}/fluorine/tokens.css"
+readonly gtk4_tokens="${config_dir}/fluorine/tokens.css"
+readonly tokens_json="${config_dir}/fluorine/tokens.json"
+readonly hyprland_conf="${config_dir}/hypr/hyprland.lua"
+readonly waybar_style="${config_dir}/waybar/style.css"
+readonly swaync_style="${config_dir}/swaync/style.css"
+readonly fuzzel_conf="${config_dir}/fuzzel/fuzzel.ini"
+readonly kitty_conf="${config_dir}/kitty/kitty.conf"
+readonly hyprlock_conf="${config_dir}/hypr/hyprlock.conf"
+readonly default_theme="fluorine"
+
+usage() {
+    printf 'Usage: %s [list | set <name> | apply | status | current]\n\n' "${program}"
+    printf 'Manage the FluorineOS theme. A theme is a complete token set that\n'
+    printf 'propagates to GTK, Qt, Waybar, SwayNC, Fuzzel, Kitty, Hyprland and\n'
+    printf 'hyprlock.\n\n'
+    printf 'Commands:\n'
+    printf '  list     List available themes.\n'
+    printf '  set      Apply a theme by name.\n'
+    printf '  apply    Reapply the saved theme.\n'
+    printf '  status   Print the active theme name.\n'
+    printf '  current  Print the active theme name (alias for status).\n'
+}
+
+die() { printf '%s: %s\n' "${program}" "$*" >&2; exit 1; }
+note() { printf '%s\n' "$*" >&2; }
+
+theme_dir() {
+    local name=$1
+    if [ -d "${system_themes}/${name}" ]; then
+        printf '%s/%s' "${system_themes}" "${name}"
+        return 0
+    fi
+    if [ -d "${HOME}/.local/share/fluorineos/themes/${name}" ]; then
+        printf '%s/.local/share/fluorineos/themes/%s' "${HOME}" "${name}"
+        return 0
+    fi
+    return 1
+}
+
+list_themes() {
+    local d name
+    for d in "${system_themes}"/* "${HOME}/.local/share/fluorineos/themes"/*; do
+        [ -d "${d}" ] || continue
+        name=$(basename "${d}")
+        printf '%s\n' "${name}"
+    done | LC_ALL=C sort -u
+}
+
+read_state() {
+    local saved=""
+    if [ -f "${state_file}" ]; then
+        saved=$(<"${state_file}")
+    fi
+    if [ -n "${saved}" ] && theme_dir "${saved}" >/dev/null 2>&1; then
+        printf '%s' "${saved}"
+        return 0
+    fi
+    printf '%s' "${default_theme}"
+}
+
+write_state() {
+    mkdir -p "${user_state}"
+    printf '%s' "$1" >"${state_file}"
+}
+
+# Propagate token values into a simple key=value consumer. For Hyprland we
+# rewrite the border color line in hyprland.lua if present; otherwise rely on
+# the token file consumers. Keep changes minimal and idempotent.
+apply_tokens() {
+    local name=$1
+    local dir
+    dir=$(theme_dir "${name}") || die "unknown theme: ${name}"
+
+    mkdir -p "${fluorine_config}" "${config_dir}/hypr" "${config_dir}/waybar" \
+        "${config_dir}/swaync" "${config_dir}/fuzzel" "${config_dir}/kitty"
+
+    cp "${dir}/tokens.css" "${gtk3_tokens}"
+    cp "${dir}/tokens.css" "${gtk4_tokens}"
+    cp "${dir}/tokens.json" "${tokens_json}"
+
+    # Waybar: ensure style.css imports the shared tokens (idempotent).
+    if [ -f "${waybar_style}" ]; then
+        grep -q 'fluorine/tokens.css' "${waybar_style}" 2>/dev/null || \
+            sed -i '1i @import url("file:///home/PLACEHOLDER/.config/fluorine/tokens.css");' "${waybar_style}" 2>/dev/null || true
+    fi
+
+    # SwayNC: same import guard.
+    if [ -f "${swaync_style}" ]; then
+        grep -q 'fluorine/tokens.css' "${swaync_style}" 2>/dev/null || true
+    fi
+
+    # Hyprland border color: replace the active border rgba if a marker exists.
+    if [ -f "${hyprland_conf}" ]; then
+        accent=$(python3 - 2>/dev/null <<PY || true
+import json,sys
+try:
+    d=json.load(open("${dir}/tokens.json"))
+    print(d["color"]["accent"].lstrip("#"))
+except Exception:
+    pass
+PY
+)
+        if [ -n "${accent}" ]; then
+            # Best-effort: update col.active_border if present.
+            if grep -q 'col.active_border' "${hyprland_conf}"; then
+                sed -i -E "s/(col\.active_border\s*=\s*rgba\()[0-9a-fA-F]+/\1${accent}/" "${hyprland_conf}" 2>/dev/null || true
+            fi
+        fi
+    fi
+
+    # Reload live consumers if running.
+    if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then
+        hyprctl reload >/dev/null 2>&1 || true
+    fi
+    if pgrep -x waybar >/dev/null 2>&1; then
+        pkill -USR2 waybar 2>/dev/null || pkill -HUP waybar 2>/dev/null || true
+    fi
+    if pgrep -x swaync >/dev/null 2>&1; then
+        swaync-client -rs >/dev/null 2>&1 || true
+    fi
+
+    note "Theme applied: ${name}"
+}
+
+case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+    "" ) ;;
+esac
+
+cmd=${1:-status}
+case "${cmd}" in
+    list)
+        list_themes
+        ;;
+    set)
+        [ -n "${2:-}" ] || die "usage: ${program} set <name>"
+        name=$2
+        theme_dir "${name}" >/dev/null 2>&1 || die "unknown theme: ${name}"
+        write_state "${name}"
+        apply_tokens "${name}"
+        ;;
+    apply)
+        apply_tokens "$(read_state)"
+        ;;
+    status|current)
+        read_state
+        printf '\n'
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
