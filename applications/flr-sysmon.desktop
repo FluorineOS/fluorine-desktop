@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Fluorine System Monitor
+GenericName=System monitor
+Comment=Monitor CPU, memory, storage, network, and processes
+Exec=flr-sysmon
+Icon=utilities-system-monitor
+Terminal=false
+StartupNotify=true
+Categories=System;Monitor;
+Keywords=system;monitor;cpu;memory;process;resources;
+StartupWMClass=org.fluorineos.SystemMonitor

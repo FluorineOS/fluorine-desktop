@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Fluorine Screenshot
+GenericName=Screenshot tool
+Comment=Capture full screen, window, or region
+Exec=flr-shot-gui
+Icon=applets-screenshooter
+Terminal=false
+StartupNotify=true
+Categories=Utility;Graphics;
+Keywords=screenshot;capture;screen;image;
+StartupWMClass=org.fluorineos.Screenshot

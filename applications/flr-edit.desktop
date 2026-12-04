@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Fluorine Text Editor
+GenericName=Text editor
+Comment=Edit text and source files
+Exec=flr-edit
+Icon=accessories-text-editor
+Terminal=false
+StartupNotify=true
+Categories=Utility;TextEditor;
+Keywords=text;editor;code;notes;
+StartupWMClass=org.fluorineos.Editor

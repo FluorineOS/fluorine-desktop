@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Fluorine Calculator
+GenericName=Calculator
+Comment=Perform arithmetic and scientific calculations
+Exec=flr-calc
+Icon=accessories-calculator
+Terminal=false
+StartupNotify=true
+Categories=Utility;Calculator;
+Keywords=calculator;math;arithmetic;scientific;
+StartupWMClass=org.fluorineos.Calculator

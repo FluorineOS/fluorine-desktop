@@ -1,0 +1,408 @@
+#!/usr/bin/env python3
+"""FluorineOS Text Editor.
+
+A tabbed text editor built on Gtk.TextView. Undo/redo is provided by a
+per-buffer snapshot stack so the editor does not depend on GtkSourceView.
+"""
+
+import os
+import sys
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+
+APP_ID = "org.fluorineos.Editor"
+
+FALLBACK_TOKENS = """@define-color flr_canvas #000000;
+@define-color flr_carbon #0a0d10;
+@define-color flr_hairline #1c2229;
+@define-color flr_accent #b4f03a;
+@define-color flr_accent_ink #000000;
+@define-color flr_moss #2a3812;
+@define-color flr_text #e2e8f0;
+@define-color flr_muted #8b949e;
+@define-color flr_success #3fb950;
+@define-color flr_warning #d29922;
+@define-color flr_error #f85149;
+"""
+
+TOKEN_FILES = (
+    Path.home() / ".config" / "fluorine" / "tokens.css",
+    Path("/usr/share/fluorineos/theme/tokens.css"),
+)
+
+
+def install_tokens():
+    provider = Gtk.CssProvider()
+    for candidate in TOKEN_FILES:
+        if not candidate.is_file():
+            continue
+        try:
+            provider.load_from_path(str(candidate))
+            break
+        except GLib.Error:
+            continue
+    else:
+        provider.load_from_data(FALLBACK_TOKENS)
+    display = Gdk.Display.get_default()
+    if display is not None:
+        Gtk.StyleContext.add_provider_for_display(
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION - 1
+        )
+
+
+CSS = """window {
+    background-color: @flr_canvas;
+    color: @flr_text;
+    font-family: "Space Grotesk", sans-serif;
+    font-size: 15px;
+}
+headerbar {
+    background: @flr_carbon;
+    border-bottom: 1.5px solid @flr_hairline;
+    box-shadow: none;
+    min-height: 48px;
+}
+textview {
+    background: @flr_canvas;
+    color: @flr_text;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 13px;
+}
+.linenumbers {
+    background: @flr_carbon;
+    color: @flr_muted;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 13px;
+}
+button {
+    background: @flr_carbon;
+    border: 1.5px solid @flr_hairline;
+    border-radius: 0;
+    padding: 6px 12px;
+    min-height: 22px;
+    color: @flr_text;
+    box-shadow: none;
+    text-shadow: none;
+}
+button:hover { background: @flr_moss; border-color: @flr_accent; color: @flr_text; }
+button.action { background: @flr_accent; border-color: @flr_accent; color: @flr_canvas; }
+button:disabled { background: @flr_canvas; border-color: @flr_hairline; color: @flr_muted; }
+button:focus-visible { outline: 2px solid @flr_accent; outline-offset: 1px; }
+entry {
+    background: @flr_carbon;
+    border: 1.5px solid @flr_hairline;
+    border-radius: 0;
+    color: @flr_text;
+    padding: 6px 8px;
+}
+"""
+
+
+class UndoStack:
+    def __init__(self, buffer):
+        self.buffer = buffer
+        self.stack = []
+        self.index = -1
+        self._snapshot()
+        self.buffer.connect("changed", self._on_changed)
+        self._dirty = False
+
+    def _snapshot(self):
+        text = self.buffer.get_text(
+            self.buffer.get_start_iter(), self.buffer.get_end_iter(), True
+        )
+        self.stack = self.stack[: self.index + 1]
+        self.stack.append(text)
+        self.index = len(self.stack) - 1
+
+    def _on_changed(self):
+        # debounce: snapshot on every change is expensive but acceptable for small files
+        if self._dirty:
+            return
+        self._dirty = True
+        GLib.idle_add(self._flush)
+
+    def _flush(self):
+        self._dirty = False
+        self._snapshot()
+        return False
+
+    def undo(self):
+        if self.index > 0:
+            self.index -= 1
+            self._apply(self.stack[self.index])
+
+    def redo(self):
+        if self.index < len(self.stack) - 1:
+            self.index += 1
+            self._apply(self.stack[self.index])
+
+    def _apply(self, text):
+        self.buffer.handler_block_by_func(self._on_changed)
+        self.buffer.set_text(text)
+        self.buffer.handler_unblock_by_func(self._on_changed)
+
+
+class EditorTab:
+    def __init__(self, path=None):
+        self.path = path
+        self.buffer = Gtk.TextBuffer()
+        self.undo = UndoStack(self.buffer)
+        self.view = Gtk.TextView(buffer=self.buffer)
+        self.view.set_monospace(True)
+        self.view.set_wrap_mode(Gtk.WrapMode.NONE)
+        self.view.set_show_line_numbers(False)
+
+        # line numbers view
+        self.ln_view = Gtk.TextView()
+        self.ln_view.set_editable(False)
+        self.ln_view.set_monospace(True)
+        self.ln_view.add_css_class("linenumbers")
+        self.ln_view.set_wrap_mode(Gtk.WrapMode.NONE)
+
+        self.scrolled = Gtk.ScrolledWindow()
+        self.scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self.ln_view.set_size_request(48, -1)
+        hbox.append(self.ln_view)
+        hbox.append(self.view)
+        self.scrolled.set_child(hbox)
+
+        self.buffer.connect("changed", lambda b: self.update_line_numbers())
+        self.view.get_vadjustment().connect("changed", lambda a: self.sync_scroll())
+        self.view.get_vadjustment().connect("value-changed", lambda a: self.sync_scroll())
+
+    def update_line_numbers(self):
+        text = self.buffer.get_text(
+            self.buffer.get_start_iter(), self.buffer.get_end_iter(), True
+        )
+        n = text.count("\n") + 1
+        self.ln_view.get_buffer().set_text("\n".join(str(i) for i in range(1, n + 1)))
+
+    def sync_scroll(self):
+        adj_v = self.view.get_vadjustment()
+        adj_l = self.ln_view.get_vadjustment()
+        adj_l.set_value(adj_v.get_value())
+
+    def title(self):
+        if self.path:
+            return Path(self.path).name
+        return "Untitled"
+
+    def modified(self):
+        # heuristic: compare to saved snapshot? We'll track via a saved flag
+        return getattr(self, "_modified", False)
+
+    def mark_modified(self):
+        self._modified = True
+
+    def mark_saved(self):
+        self._modified = False
+
+
+class EditorWindow(Adw.ApplicationWindow):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.set_title("Fluorine Text Editor")
+        self.set_icon_name("accessories-text-editor")
+        self.set_default_size(900, 640)
+
+        self.tabs = []
+        self.current_tab = None
+
+        self.toast_overlay = Adw.ToastOverlay()
+        self.toolbar = Adw.ToolbarView()
+        self.toast_overlay.set_child(self.toolbar)
+
+        header = Adw.HeaderBar()
+        self.toolbar.add_top_bar(header)
+
+        # Search/replace bar (hidden by default)
+        self.search_bar = Gtk.SearchBar()
+        self.search_entry = Gtk.SearchEntry()
+        self.search_entry.connect("search-changed", self.on_search_changed)
+        self.search_bar.set_child(self.search_entry)
+        self.toolbar.add_top_bar(self.search_bar)
+
+        self.notebook = Gtk.Notebook()
+        self.notebook.set_scrollable(True)
+        self.notebook.connect("switch-page", self.on_tab_switch)
+        self.toolbar.set_content(self.notebook)
+
+        # Menu buttons
+        open_btn = Gtk.Button(label="Open")
+        open_btn.connect("clicked", self.on_open)
+        header.pack_start(open_btn)
+        save_btn = Gtk.Button(label="Save")
+        save_btn.connect("clicked", self.on_save)
+        header.pack_start(save_btn)
+        new_btn = Gtk.Button(label="New")
+        new_btn.connect("clicked", self.on_new)
+        header.pack_start(new_btn)
+
+        search_btn = Gtk.Button(label="Find")
+        search_btn.connect("clicked", lambda b: self.search_bar.set_search_mode(True))
+        header.pack_end(search_btn)
+
+        undo_btn = Gtk.Button(label="Undo")
+        undo_btn.connect("clicked", self.on_undo)
+        header.pack_end(undo_btn)
+        redo_btn = Gtk.Button(label="Redo")
+        redo_btn.connect("clicked", self.on_redo)
+        header.pack_end(redo_btn)
+
+        self.set_content(self.toast_overlay)
+        self.new_tab()
+
+        # keyboard shortcuts
+        kc = Gtk.EventControllerKey()
+        kc.connect("key-pressed", self.on_key)
+        self.add_controller(kc)
+
+    def toast(self, message):
+        self.toast_overlay.add_toast(Adw.Toast.new(message))
+
+    def new_tab(self, path=None):
+        tab = EditorTab(path)
+        if path:
+            try:
+                text = Path(path).read_text(encoding="utf-8")
+                tab.buffer.set_text(text)
+            except OSError as e:
+                self.toast(f"Could not open: {e}")
+                return
+            tab.update_line_numbers()
+        label = Gtk.Label(label=tab.title())
+        self.notebook.append_page(tab.scrolled, label)
+        self.notebook.set_tab_reorderable(tab.scrolled, True)
+        self.tabs.append(tab)
+        self.notebook.set_current_page(len(self.tabs) - 1)
+        self.current_tab = tab
+
+    def on_tab_switch(self, notebook, page, page_num):
+        if 0 <= page_num < len(self.tabs):
+            self.current_tab = self.tabs[page_num]
+
+    def on_new(self, _btn):
+        self.new_tab()
+
+    def on_open(self, _btn):
+        dialog = Gtk.FileDialog()
+        dialog.open(self, None, self._open_done)
+
+    def _open_done(self, dialog, result):
+        try:
+            f = dialog.open_finish(result)
+            if f is not None:
+                self.new_tab(f.get_path())
+        except GLib.Error as e:
+            self.toast(f"Open failed: {e.message}")
+
+    def on_save(self, _btn):
+        tab = self.current_tab
+        if tab is None:
+            return
+        if tab.path is None:
+            dialog = Gtk.FileDialog()
+            dialog.save(self, None, self._save_done)
+            return
+        self._write_file(tab, tab.path)
+
+    def _save_done(self, dialog, result):
+        try:
+            f = dialog.save_finish(result)
+            if f is not None:
+                self._write_file(self.current_tab, f.get_path())
+        except GLib.Error as e:
+            self.toast(f"Save failed: {e.message}")
+
+    def _write_file(self, tab, path):
+        try:
+            text = tab.buffer.get_text(
+                tab.buffer.get_start_iter(), tab.buffer.get_end_iter(), True
+            )
+            Path(path).write_text(text, encoding="utf-8")
+            tab.path = path
+            tab.mark_saved()
+            # update tab label
+            page_num = self.notebook.get_current_page()
+            label = self.notebook.get_tab_label(tab.scrolled)
+            if isinstance(label, Gtk.Label):
+                label.set_text(tab.title())
+            self.toast(f"Saved {Path(path).name}")
+        except OSError as e:
+            self.toast(f"Save failed: {e}")
+
+    def on_undo(self, _btn):
+        if self.current_tab:
+            self.current_tab.undo.undo()
+
+    def on_redo(self, _btn):
+        if self.current_tab:
+            self.current_tab.undo.redo()
+
+    def on_search_changed(self, entry):
+        text = entry.get_text()
+        if not text or self.current_tab is None:
+            return
+        buf = self.current_tab.buffer
+        start = buf.get_start_iter()
+        match = start.forward_search(text, Gtk.TextSearchFlags.CASE_INSENSITIVE, None)
+        if match:
+            mstart, mend = match
+            buf.select_range(mstart, mend)
+            self.current_tab.view.scroll_to_iter(mstart, 0.0, False, 0.0, 0.0)
+
+    def on_key(self, ctrl, keyval, keycode, state):
+        if state & Gdk.ModifierType.CONTROL_MASK:
+            if keyval == Gdk.KEY_s:
+                self.on_save(None)
+                return True
+            if keyval == Gdk.KEY_o:
+                self.on_open(None)
+                return True
+            if keyval == Gdk.KEY_n:
+                self.on_new(None)
+                return True
+            if keyval == Gdk.KEY_z:
+                self.on_undo(None)
+                return True
+            if keyval == Gdk.KEY_y:
+                self.on_redo(None)
+                return True
+            if keyval == Gdk.KEY_f:
+                self.search_bar.set_search_mode(True)
+                return True
+        return False
+
+
+class EditorApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID)
+
+    def do_activate(self):
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+        install_tokens()
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        window = self.get_active_window()
+        if window is None:
+            window = EditorWindow(application=self)
+        window.present()
+
+
+def main(argv):
+    return EditorApp().run(argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

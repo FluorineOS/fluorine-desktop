@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""FluorineOS Screenshot.
+
+Uses the Wayland capture tools (grim, slurp) that the FluorineOS session
+already ships, so no second capture backend is introduced.
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("GdkPixbuf", "2.0")
+
+from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk
+
+APP_ID = "org.fluorineos.Screenshot"
+
+FALLBACK_TOKENS = """@define-color flr_canvas #000000;
+@define-color flr_carbon #0a0d10;
+@define-color flr_hairline #1c2229;
+@define-color flr_accent #b4f03a;
+@define-color flr_accent_ink #000000;
+@define-color flr_moss #2a3812;
+@define-color flr_text #e2e8f0;
+@define-color flr_muted #8b949e;
+@define-color flr_success #3fb950;
+@define-color flr_warning #d29922;
+@define-color flr_error #f85149;
+"""
+
+TOKEN_FILES = (
+    Path.home() / ".config" / "fluorine" / "tokens.css",
+    Path("/usr/share/fluorineos/theme/tokens.css"),
+)
+
+
+def install_tokens():
+    provider = Gtk.CssProvider()
+    for candidate in TOKEN_FILES:
+        if not candidate.is_file():
+            continue
+        try:
+            provider.load_from_path(str(candidate))
+            break
+        except GLib.Error:
+            continue
+    else:
+        provider.load_from_data(FALLBACK_TOKENS)
+    display = Gdk.Display.get_default()
+    if display is not None:
+        Gtk.StyleContext.add_provider_for_display(
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION - 1
+        )
+
+
+CSS = """window {
+    background-color: @flr_canvas;
+    color: @flr_text;
+    font-family: "Space Grotesk", sans-serif;
+    font-size: 15px;
+}
+headerbar {
+    background: @flr_carbon;
+    border-bottom: 1.5px solid @flr_hairline;
+    box-shadow: none;
+    min-height: 48px;
+}
+.content-pane { background: @flr_canvas; }
+.panel {
+    background: @flr_carbon;
+    border: 1.5px solid @flr_hairline;
+    padding: 12px 16px;
+}
+.panel-title {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: @flr_muted;
+}
+button {
+    background: @flr_carbon;
+    border: 1.5px solid @flr_hairline;
+    border-radius: 0;
+    padding: 6px 12px;
+    min-height: 22px;
+    color: @flr_text;
+    box-shadow: none;
+    text-shadow: none;
+}
+button:hover { background: @flr_moss; border-color: @flr_accent; color: @flr_text; }
+button.action { background: @flr_accent; border-color: @flr_accent; color: @flr_canvas; }
+button:disabled { background: @flr_canvas; border-color: @flr_hairline; color: @flr_muted; }
+button:focus-visible { outline: 2px solid @flr_accent; outline-offset: 1px; }
+"""
+
+
+def available(prog):
+    return any(
+        os.path.exists(os.path.join(d, prog)) for d in os.environ.get("PATH", "").split(os.pathsep)
+    )
+
+
+class ShotWindow(Adw.ApplicationWindow):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.set_title("Fluorine Screenshot")
+        self.set_icon_name("applets-screenshooter")
+        self.set_default_size(720, 520)
+
+        self.current_path = None
+        self.delay_seconds = 0
+
+        self.toast_overlay = Adw.ToastOverlay()
+        self.toolbar = Adw.ToolbarView()
+        self.toast_overlay.set_child(self.toolbar)
+        header = Adw.HeaderBar()
+        self.toolbar.add_top_bar(header)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        body.set_margin_top(16)
+        body.set_margin_bottom(16)
+        body.set_margin_start(16)
+        body.set_margin_end(16)
+        body.add_css_class("content-pane")
+
+        # Capture type
+        type_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        type_panel.add_css_class("panel")
+        th = Gtk.Label(label="CAPTURE", xalign=0)
+        th.add_css_class("panel-title")
+        type_panel.append(th)
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.full_btn = Gtk.Button(label="Full screen")
+        self.full_btn.connect("clicked", lambda b: self.capture("full"))
+        btn_row.append(self.full_btn)
+        self.region_btn = Gtk.Button(label="Region")
+        self.region_btn.connect("clicked", lambda b: self.capture("region"))
+        btn_row.append(self.region_btn)
+        self.window_btn = Gtk.Button(label="Active window")
+        self.window_btn.connect("clicked", lambda b: self.capture("window"))
+        btn_row.append(self.window_btn)
+        type_panel.append(btn_row)
+        body.append(type_panel)
+
+        # Delay
+        delay_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        delay_panel.add_css_class("panel")
+        dh = Gtk.Label(label="DELAY", xalign=0)
+        dh.add_css_class("panel-title")
+        delay_panel.append(dh)
+        self.delay_spin = Gtk.SpinButton.new_with_range(0, 10, 1)
+        self.delay_spin.set_value(0)
+        self.delay_spin.connect("value-changed", self.on_delay_changed)
+        delay_panel.append(self.delay_spin)
+        body.append(delay_panel)
+
+        # Preview
+        preview_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        preview_panel.add_css_class("panel")
+        ph = Gtk.Label(label="PREVIEW", xalign=0)
+        ph.add_css_class("panel-title")
+        preview_panel.append(ph)
+        self.preview = Gtk.Image()
+        self.preview.set_size_request(320, 240)
+        preview_panel.append(self.preview)
+        body.append(preview_panel)
+
+        # Actions
+        action_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        action_panel.add_css_class("panel")
+        ah = Gtk.Label(label="ACTIONS", xalign=0)
+        ah.add_css_class("panel-title")
+        action_panel.append(ah)
+        abox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.save_btn = Gtk.Button(label="Save")
+        self.save_btn.set_sensitive(False)
+        self.save_btn.connect("clicked", self.on_save)
+        abox.append(self.save_btn)
+        self.copy_btn = Gtk.Button(label="Copy to clipboard")
+        self.copy_btn.set_sensitive(False)
+        self.copy_btn.connect("clicked", self.on_copy)
+        abox.append(self.copy_btn)
+        action_panel.append(abox)
+        body.append(action_panel)
+
+        self.status_label = Gtk.Label(label="", xalign=0, wrap=True)
+        body.append(self.status_label)
+
+        self.toolbar.set_content(body)
+        self.set_content(self.toast_overlay)
+
+    def toast(self, message):
+        self.toast_overlay.add_toast(Adw.Toast.new(message))
+
+    def on_delay_changed(self, spin):
+        self.delay_seconds = int(spin.get_value())
+
+    def capture(self, mode):
+        if not available("grim"):
+            self.toast("grim is not installed")
+            return
+        threading.Thread(target=self._capture_worker, args=(mode,), daemon=True).start()
+
+    def _capture_worker(self, mode):
+        delay = self.delay_seconds
+        if delay > 0:
+            GLib.idle_add(self.status_label.set_text, f"Capturing in {delay}s...")
+            threading.Event().wait(delay)
+        GLib.idle_add(self.status_label.set_text, "Capturing...")
+
+        tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+        tmp.close()
+        path = tmp.name
+
+        cmd = None
+        if mode == "full":
+            cmd = ["grim", path]
+        elif mode == "region":
+            if not available("slurp"):
+                GLib.idle_add(self.toast, "slurp is not installed")
+                return
+            region = subprocess.run(["slurp"], capture_output=True, text=True)
+            if region.returncode != 0 or not region.stdout.strip():
+                GLib.idle_add(self.toast, "Region selection cancelled")
+                return
+            cmd = ["grim", "-g", region.stdout.strip(), path]
+        elif mode == "window":
+            # active window geometry via hyprctl
+            try:
+                import json as _json
+                info = subprocess.run(
+                    ["hyprctl", "activewindow", "-j"], capture_output=True, text=True
+                )
+                data = _json.loads(info.stdout)
+                x, y = data["at"]
+                w, h = data["size"]
+                geom = f"{x},{y} {w}x{h}"
+                cmd = ["grim", "-g", geom, path]
+            except Exception:
+                cmd = ["grim", path]
+
+        if cmd is None:
+            return
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            GLib.idle_add(self.toast, f"Capture failed: {result.stderr.strip()}")
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            return
+
+        self.current_path = path
+        GLib.idle_add(self._show_preview, path)
+
+    def _show_preview(self, path):
+        try:
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file(path)
+            # scale down for preview
+            w = pixbuf.get_width()
+            h = pixbuf.get_height()
+            scale = min(320 / w, 240 / h, 1.0)
+            if scale < 1.0:
+                pixbuf = pixbuf.scale_simple(int(w * scale), int(h * scale), GdkPixbuf.InterpType.BILINEAR)
+            self.preview.set_from_pixbuf(pixbuf)
+        except Exception as e:
+            self.toast(f"Preview failed: {e}")
+        self.save_btn.set_sensitive(True)
+        self.copy_btn.set_sensitive(True)
+        self.status_label.set_text(f"Captured: {path}")
+
+    def on_save(self, _btn):
+        if not self.current_path:
+            return
+        dialog = Gtk.FileDialog()
+        dialog.set_initial_name("screenshot.png")
+        dialog.save(self, None, self._save_done)
+
+    def _save_done(self, dialog, result):
+        try:
+            f = dialog.save_finish(result)
+            if f is not None:
+                import shutil
+                shutil.copyfile(self.current_path, f.get_path())
+                self.toast(f"Saved {Path(f.get_path()).name}")
+        except GLib.Error as e:
+            self.toast(f"Save failed: {e.message}")
+
+    def on_copy(self, _btn):
+        if not self.current_path:
+            return
+        if not available("wl-copy"):
+            self.toast("wl-copy is not installed")
+            return
+        try:
+            with open(self.current_path, "rb") as fh:
+                subprocess.run(["wl-copy", "--type", "image/png"], stdin=fh, check=False)
+            self.toast("Copied to clipboard")
+        except OSError as e:
+            self.toast(f"Copy failed: {e}")
+
+
+class ShotApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID)
+
+    def do_activate(self):
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+        install_tokens()
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        window = self.get_active_window()
+        if window is None:
+            window = ShotWindow(application=self)
+        window.present()
+
+
+def main(argv):
+    return ShotApp().run(argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

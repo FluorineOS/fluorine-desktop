@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""FluorineOS Calculator.
+
+Evaluates expressions with the standard library ast module so that only
+numbers, arithmetic operators, and an explicit whitelist of math functions
+are accepted. Arbitrary input is never passed to eval/exec.
+"""
+
+import ast
+import math
+import operator
+import sys
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import Adw, Gdk, GLib, Gtk
+
+APP_ID = "org.fluorineos.Calculator"
+
+FALLBACK_TOKENS = """@define-color flr_canvas #000000;
+@define-color flr_carbon #0a0d10;
+@define-color flr_hairline #1c2229;
+@define-color flr_accent #b4f03a;
+@define-color flr_accent_ink #000000;
+@define-color flr_moss #2a3812;
+@define-color flr_text #e2e8f0;
+@define-color flr_muted #8b949e;
+@define-color flr_success #3fb950;
+@define-color flr_warning #d29922;
+@define-color flr_error #f85149;
+"""
+
+TOKEN_FILES = (
+    Path.home() / ".config" / "fluorine" / "tokens.css",
+    Path("/usr/share/fluorineos/theme/tokens.css"),
+)
+
+
+def install_tokens():
+    provider = Gtk.CssProvider()
+    for candidate in TOKEN_FILES:
+        if not candidate.is_file():
+            continue
+        try:
+            provider.load_from_path(str(candidate))
+            break
+        except GLib.Error:
+            continue
+    else:
+        provider.load_from_data(FALLBACK_TOKENS)
+    display = Gdk.Display.get_default()
+    if display is not None:
+        Gtk.StyleContext.add_provider_for_display(
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION - 1
+        )
+
+
+# Whitelisted functions: name -> callable
+FUNCS = {
+    "sin": math.sin, "cos": math.cos, "tan": math.tan,
+    "asin": math.asin, "acos": math.acos, "atan": math.atan,
+    "sinh": math.sinh, "cosh": math.cosh, "tanh": math.tanh,
+    "log": math.log, "log10": math.log10, "log2": math.log2,
+    "sqrt": math.sqrt, "abs": abs, "round": round,
+    "floor": math.floor, "ceil": math.ceil,
+    "exp": math.exp, "pow": pow, "factorial": math.factorial,
+    "radians": math.radians, "degrees": math.degrees,
+}
+
+CONSTS = {"pi": math.pi, "e": math.e, "tau": math.tau}
+
+OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: operator.pow,
+    ast.Mod: operator.mod,
+    ast.FloorDiv: operator.floordiv,
+    ast.USub: operator.neg,
+    ast.UAdd: operator.pos,
+}
+
+
+class SafeEval(ast.NodeVisitor):
+    def visit_Expression(self, node):
+        return self.visit(node.body)
+
+    def visit_Constant(self, node):
+        if isinstance(node.value, (int, float)):
+            return node.value
+        raise ValueError("unsupported constant")
+
+    def visit_Num(self, node):  # py <3.8 compat
+        return node.n
+
+    def visit_BinOp(self, node):
+        op = OPS.get(type(node.op))
+        if op is None:
+            raise ValueError("unsupported operator")
+        return op(self.visit(node.left), self.visit(node.right))
+
+    def visit_UnaryOp(self, node):
+        op = OPS.get(type(node.op))
+        if op is None:
+            raise ValueError("unsupported operator")
+        return op(self.visit(node.operand))
+
+    def visit_Call(self, node):
+        if not isinstance(node.func, ast.Name):
+            raise ValueError("unsupported call")
+        if node.func.id not in FUNCS:
+            raise ValueError(f"unknown function {node.func.id}")
+        if node.keywords:
+            raise ValueError("keyword arguments not allowed")
+        args = [self.visit(a) for a in node.args]
+        return FUNCS[node.func.id](*args)
+
+    def visit_Name(self, node):
+        if node.id in CONSTS:
+            return CONSTS[node.id]
+        raise ValueError(f"unknown name {node.id}")
+
+    def generic_visit(self, node):
+        raise ValueError(f"unsupported expression: {type(node).__name__}")
+
+
+def safe_eval(expr):
+    tree = ast.parse(expr, mode="eval")
+    return SafeEval().visit(tree)
+
+
+CSS = """window {
+    background-color: @flr_canvas;
+    color: @flr_text;
+    font-family: "Space Grotesk", sans-serif;
+    font-size: 15px;
+}
+headerbar {
+    background: @flr_carbon;
+    border-bottom: 1.5px solid @flr_hairline;
+    box-shadow: none;
+    min-height: 48px;
+}
+.content-pane { background: @flr_canvas; }
+.display {
+    background: @flr_carbon;
+    border: 1.5px solid @flr_hairline;
+    padding: 12px 16px;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 24px;
+    color: @flr_accent;
+}
+.history {
+    background: @flr_carbon;
+    border: 1.5px solid @flr_hairline;
+    padding: 8px;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 12px;
+    color: @flr_muted;
+}
+button {
+    background: @flr_carbon;
+    border: 1.5px solid @flr_hairline;
+    border-radius: 0;
+    padding: 6px 12px;
+    min-height: 36px;
+    color: @flr_text;
+    box-shadow: none;
+    text-shadow: none;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 15px;
+}
+button:hover {
+    background: @flr_moss;
+    border-color: @flr_accent;
+    color: @flr_text;
+}
+button.action {
+    background: @flr_accent;
+    border-color: @flr_accent;
+    color: @flr_canvas;
+}
+button:focus-visible {
+    outline: 2px solid @flr_accent;
+    outline-offset: 1px;
+}
+"""
+
+
+class CalcWindow(Adw.ApplicationWindow):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.set_title("Fluorine Calculator")
+        self.set_icon_name("accessories-calculator")
+        self.set_default_size(420, 560)
+
+        self.history_items = []
+
+        self.toast_overlay = Adw.ToastOverlay()
+        self.toolbar = Adw.ToolbarView()
+        self.toast_overlay.set_child(self.toolbar)
+        header = Adw.HeaderBar()
+        self.toolbar.add_top_bar(header)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        body.set_margin_top(16)
+        body.set_margin_bottom(16)
+        body.set_margin_start(16)
+        body.set_margin_end(16)
+        body.add_css_class("content-pane")
+
+        self.display = Gtk.Entry()
+        self.display.add_css_class("display")
+        self.display.set_alignment(1.0)
+        self.display.connect("activate", self.on_equals)
+        body.append(self.display)
+
+        self.result_label = Gtk.Label(label="", xalign=1)
+        self.result_label.add_css_class("row-sub")
+        body.append(self.result_label)
+
+        # Button grid
+        grid = Gtk.Grid()
+        grid.set_row_spacing(4)
+        grid.set_column_spacing(4)
+        grid.set_hexpand(True)
+        grid.set_vexpand(True)
+
+        buttons = [
+            ("C", self.on_clear), ("(", None), (")", None), ("/", None),
+            ("7", None), ("8", None), ("9", None), ("*", None),
+            ("4", None), ("5", None), ("6", None), ("-", None),
+            ("1", None), ("2", None), ("3", None), ("+", None),
+            ("0", None), (".", None), ("=", self.on_equals), ("^", None),
+        ]
+        # scientific row
+        sci = ["sin", "cos", "tan", "sqrt", "log", "pi", "e"]
+        r = 0
+        for i, name in enumerate(sci):
+            btn = Gtk.Button(label=name)
+            btn.connect("clicked", self.on_sci, name)
+            grid.attach(btn, i, r, 1, 1)
+        r = 1
+        for idx, (label, handler) in enumerate(buttons):
+            col = idx % 4
+            row = r + (idx // 4)
+            btn = Gtk.Button(label=label)
+            if handler:
+                btn.connect("clicked", handler)
+            else:
+                btn.connect("clicked", self.on_digit, label)
+            if label == "=":
+                btn.add_css_class("action")
+            grid.attach(btn, col, row, 1, 1)
+
+        body.append(grid)
+
+        # History
+        hist_label = Gtk.Label(label="HISTORY", xalign=0)
+        hist_label.add_css_class("panel-title")
+        body.append(hist_label)
+        self.history_view = Gtk.TextView()
+        self.history_view.set_editable(False)
+        self.history_view.set_monospace(True)
+        hist_scroll = Gtk.ScrolledWindow()
+        hist_scroll.set_min_content_height(80)
+        hist_scroll.set_child(self.history_view)
+        body.append(hist_scroll)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        copy_btn = Gtk.Button(label="Copy result")
+        copy_btn.connect("clicked", self.on_copy)
+        btn_row.append(copy_btn)
+        clear_hist = Gtk.Button(label="Clear history")
+        clear_hist.connect("clicked", self.on_clear_history)
+        btn_row.append(clear_hist)
+        body.append(btn_row)
+
+        self.toolbar.set_content(body)
+        self.set_content(self.toast_overlay)
+
+        # keyboard
+        key_controller = Gtk.EventControllerKey()
+        key_controller.connect("key-pressed", self.on_key_pressed)
+        self.add_controller(key_controller)
+
+    def on_digit(self, _btn, label):
+        self.display.set_text(self.display.get_text() + label)
+
+    def on_sci(self, _btn, name):
+        if name in ("pi", "e"):
+            self.display.set_text(self.display.get_text() + name)
+        else:
+            self.display.set_text(self.display.get_text() + name + "(")
+
+    def on_clear(self, _btn=None):
+        self.display.set_text("")
+        self.result_label.set_text("")
+
+    def on_equals(self, _btn=None):
+        expr = self.display.get_text().strip()
+        if not expr:
+            return
+        try:
+            value = safe_eval(expr)
+            text = repr(value) if isinstance(value, float) else str(value)
+            self.result_label.set_text("= " + text)
+            self.history_items.append(f"{expr} = {text}")
+            self.refresh_history()
+        except Exception as error:
+            self.result_label.set_text("Error: " + str(error))
+
+    def on_copy(self, _btn):
+        text = self.result_label.get_text()
+        if text.startswith("= "):
+            text = text[2:]
+        clipboard = Gdk.Display.get_default().get_clipboard()
+        clipboard.set(text)
+        self.toast("Copied")
+
+    def on_clear_history(self, _btn):
+        self.history_items.clear()
+        self.refresh_history()
+
+    def refresh_history(self):
+        buf = self.history_view.get_buffer()
+        buf.set_text("\n".join(self.history_items))
+
+    def toast(self, message):
+        self.toast_overlay.add_toast(Adw.Toast.new(message))
+
+    def on_key_pressed(self, _ctrl, keyval, keycode, state):
+        if keyval == Gdk.KEY_Return or keyval == Gdk.KEY_KP_Enter:
+            self.on_equals()
+            return True
+        if keyval == Gdk.KEY_Escape:
+            self.on_clear()
+            return True
+        return False
+
+
+class CalcApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID)
+
+    def do_activate(self):
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+        install_tokens()
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        window = self.get_active_window()
+        if window is None:
+            window = CalcWindow(application=self)
+        window.present()
+
+
+def main(argv):
+    return CalcApp().run(argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

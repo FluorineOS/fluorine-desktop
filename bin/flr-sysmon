@@ -1,0 +1,431 @@
+#!/usr/bin/env python3
+"""FluorineOS System Monitor.
+
+Reads /proc for CPU, memory, storage, network, and process information.
+No privileged reads are required for the displayed data; terminating a
+process uses pkexec so the user is prompted.
+"""
+
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import Adw, Gdk, GLib, Gtk
+
+APP_ID = "org.fluorineos.SystemMonitor"
+
+FALLBACK_TOKENS = """@define-color flr_canvas #000000;
+@define-color flr_carbon #0a0d10;
+@define-color flr_hairline #1c2229;
+@define-color flr_accent #b4f03a;
+@define-color flr_accent_ink #000000;
+@define-color flr_moss #2a3812;
+@define-color flr_text #e2e8f0;
+@define-color flr_muted #8b949e;
+@define-color flr_success #3fb950;
+@define-color flr_warning #d29922;
+@define-color flr_error #f85149;
+"""
+
+TOKEN_FILES = (
+    Path.home() / ".config" / "fluorine" / "tokens.css",
+    Path("/usr/share/fluorineos/theme/tokens.css"),
+)
+
+
+def install_tokens():
+    provider = Gtk.CssProvider()
+    for candidate in TOKEN_FILES:
+        if not candidate.is_file():
+            continue
+        try:
+            provider.load_from_path(str(candidate))
+            break
+        except GLib.Error:
+            continue
+    else:
+        provider.load_from_data(FALLBACK_TOKENS)
+    display = Gdk.Display.get_default()
+    if display is not None:
+        Gtk.StyleContext.add_provider_for_display(
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION - 1
+        )
+
+
+CSS = """window {
+    background-color: @flr_canvas;
+    color: @flr_text;
+    font-family: "Space Grotesk", sans-serif;
+    font-size: 15px;
+}
+headerbar {
+    background: @flr_carbon;
+    border-bottom: 1.5px solid @flr_hairline;
+    box-shadow: none;
+    min-height: 48px;
+}
+.content-pane { background: @flr_canvas; }
+.panel {
+    background: @flr_carbon;
+    border: 1.5px solid @flr_hairline;
+    padding: 12px 16px;
+}
+.panel-title {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: @flr_muted;
+}
+.row { padding: 6px 0; }
+.row-title { font-size: 15px; color: @flr_text; }
+.row-sub { font-size: 13px; color: @flr_muted; }
+.value {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 12px;
+    color: @flr_accent;
+}
+button {
+    background: @flr_carbon;
+    border: 1.5px solid @flr_hairline;
+    border-radius: 0;
+    padding: 6px 12px;
+    min-height: 22px;
+    color: @flr_text;
+    box-shadow: none;
+    text-shadow: none;
+}
+button:hover { background: @flr_moss; border-color: @flr_accent; color: @flr_text; }
+button.action { background: @flr_accent; border-color: @flr_accent; color: @flr_canvas; }
+button:disabled { background: @flr_canvas; border-color: @flr_hairline; color: @flr_muted; }
+button:focus-visible { outline: 2px solid @flr_accent; outline-offset: 1px; }
+entry {
+    background: @flr_carbon;
+    border: 1.5px solid @flr_hairline;
+    border-radius: 0;
+    color: @flr_text;
+    padding: 6px 8px;
+}
+"""
+
+
+def read_cpu_times():
+    try:
+        with open("/proc/stat") as f:
+            line = f.readline()
+        parts = line.split()
+        # user, nice, system, idle, iowait, irq, softirq, steal
+        vals = [float(x) for x in parts[1:9]]
+        idle = vals[3] + vals[4]
+        total = sum(vals)
+        return total, idle
+    except (OSError, ValueError):
+        return None, None
+
+
+def read_mem():
+    info = {}
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                key, rest = line.split(":", 1)
+                info[key] = int(rest.split()[0])
+    except OSError:
+        return None
+    total = info.get("MemTotal", 0)
+    avail = info.get("MemAvailable", info.get("MemFree", 0))
+    used = total - avail
+    return total, used, avail
+
+
+def read_storage():
+    try:
+        st = os.statvfs("/")
+        total = st.f_blocks * st.f_frsize
+        free = st.f_bavail * st.f_frsize
+        used = total - free
+        return total, used, free
+    except OSError:
+        return None
+
+
+def read_net():
+    try:
+        with open("/proc/net/dev") as f:
+            lines = f.readlines()[2:]
+        rx = tx = 0
+        for line in lines:
+            if ":" not in line:
+                continue
+            iface, data = line.split(":", 1)
+            iface = iface.strip()
+            if iface == "lo":
+                continue
+            vals = data.split()
+            rx += int(vals[0])
+            tx += int(vals[8])
+        return rx, tx
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def read_processes():
+    procs = []
+    for pid_dir in Path("/proc").iterdir():
+        if not pid_dir.name.isdigit():
+            continue
+        pid = int(pid_dir.name)
+        try:
+            stat = (pid_dir / "stat").read_text().split()
+            # comm may contain spaces in parens; find last ')'
+            comm_raw = (pid_dir / "stat").read_text()
+            # parse comm between first ( and last )
+            start = comm_raw.find("(")
+            end = comm_raw.rfind(")")
+            comm = comm_raw[start + 1:end] if start != -1 and end != -1 else "?"
+            rest = comm_raw[end + 2:].split()
+            # rest[0]=state, rest[11]=utime? Actually after comm: state ppid pgrp session tty_nr tpgid flags minflt cminflt majflt cmajflt utime stime cutime cstime priority nice num_threads itrealvalue starttime vsize rss
+            utime = int(rest[11]) if len(rest) > 11 else 0
+            stime = int(rest[12]) if len(rest) > 12 else 0
+            vsize = int(rest[19]) if len(rest) > 19 else 0
+            rss_pages = int(rest[21]) if len(rest) > 21 else 0
+            uid = None
+            try:
+                uid = int((pid_dir / "status").read_text().split("Uid:")[1].split()[0])
+            except (OSError, ValueError, IndexError):
+                pass
+            procs.append({
+                "pid": pid, "comm": comm, "utime": utime, "stime": stime,
+                "vsize": vsize, "rss": rss_pages * 4096, "uid": uid,
+            })
+        except (OSError, ValueError):
+            continue
+    return procs
+
+
+class MonitorWindow(Adw.ApplicationWindow):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.set_title("Fluorine System Monitor")
+        self.set_icon_name("utilities-system-monitor")
+        self.set_default_size(900, 640)
+
+        self.prev_cpu = read_cpu_times()
+        self.prev_net = read_net()
+        self.prev_proc_cpu = {}
+        self.prev_time = time.monotonic()
+
+        self.toast_overlay = Adw.ToastOverlay()
+        self.toolbar = Adw.ToolbarView()
+        self.toast_overlay.set_child(self.toolbar)
+        header = Adw.HeaderBar()
+        self.toolbar.add_top_bar(header)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        body.set_margin_top(16)
+        body.set_margin_bottom(16)
+        body.set_margin_start(16)
+        body.set_margin_end(16)
+        body.add_css_class("content-pane")
+        scroll.set_child(body)
+        self.toolbar.set_content(scroll)
+
+        # Metrics panels
+        metrics = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        body.append(metrics)
+
+        self.cpu_label = self.metric_panel(metrics, "CPU")
+        self.mem_label = self.metric_panel(metrics, "MEMORY")
+        self.disk_label = self.metric_panel(metrics, "STORAGE")
+        self.net_label = self.metric_panel(metrics, "NETWORK")
+
+        # Process search
+        search_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        body.append(search_box)
+        self.search_entry = Gtk.Entry()
+        self.search_entry.set_placeholder_text("Filter processes...")
+        self.search_entry.set_hexpand(True)
+        self.search_entry.connect("changed", self.on_search_changed)
+        search_box.append(self.search_entry)
+        self.kill_button = Gtk.Button(label="End process")
+        self.kill_button.connect("clicked", self.on_kill)
+        search_box.append(self.kill_button)
+
+        # Process list
+        proc_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        proc_panel.add_css_class("panel")
+        ph = Gtk.Label(label="PROCESSES", xalign=0)
+        ph.add_css_class("panel-title")
+        proc_panel.append(ph)
+        self.proc_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        proc_panel.append(self.proc_box)
+        body.append(proc_panel)
+
+        self.set_content(self.toast_overlay)
+
+        self.selected_pid = None
+        self.proc_rows = {}
+        self.filter_text = ""
+
+        GLib.timeout_add(1000, self.refresh)
+        self.refresh()
+
+    def metric_panel(self, parent, title):
+        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        frame.add_css_class("panel")
+        frame.set_hexpand(True)
+        h = Gtk.Label(label=title, xalign=0)
+        h.add_css_class("panel-title")
+        frame.append(h)
+        lbl = Gtk.Label(label="--", xalign=0)
+        lbl.add_css_class("value")
+        frame.append(lbl)
+        parent.append(frame)
+        return lbl
+
+    def toast(self, message):
+        self.toast_overlay.add_toast(Adw.Toast.new(message))
+
+    def on_search_changed(self, entry):
+        self.filter_text = entry.get_text().lower()
+        self.refresh_processes()
+
+    def on_kill(self, _btn):
+        if self.selected_pid is None:
+            self.toast("Select a process first")
+            return
+        dialog = Adw.AlertDialog()
+        dialog.set_heading("End process?")
+        dialog.set_body(f"Send SIGTERM to PID {self.selected_pid}?")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("kill", "End")
+        dialog.set_response_appearance("kill", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.connect("response", self._on_kill_response)
+        dialog.present(self)
+
+    def _on_kill_response(self, dialog, response):
+        if response != "kill":
+            return
+        pid = self.selected_pid
+        try:
+            subprocess.run(["pkexec", "kill", "-TERM", str(pid)], check=False)
+            self.toast(f"Sent SIGTERM to {pid}")
+        except OSError as e:
+            self.toast(f"Failed: {e}")
+
+    def refresh(self):
+        # CPU
+        cur_cpu = read_cpu_times()
+        if self.prev_cpu and cur_cpu:
+            d_total = cur_cpu[0] - self.prev_cpu[0]
+            d_idle = cur_cpu[1] - self.prev_cpu[1]
+            if d_total > 0:
+                cpu_pct = (1 - d_idle / d_total) * 100
+                self.cpu_label.set_text(f"{cpu_pct:5.1f}%")
+        self.prev_cpu = cur_cpu
+
+        # Memory
+        mem = read_mem()
+        if mem:
+            total, used, avail = mem
+            pct = used / total * 100 if total else 0
+            self.mem_label.set_text(f"{used/1048576:5.1f} / {total/1048576:5.1f} GiB ({pct:.0f}%)")
+
+        # Storage
+        st = read_storage()
+        if st:
+            total, used, free = st
+            pct = used / total * 100 if total else 0
+            self.disk_label.set_text(f"{used/1073741824:5.1f} / {total/1073741824:5.1f} GiB ({pct:.0f}%)")
+
+        # Network
+        net = read_net()
+        if net and self.prev_net:
+            drx = net[0] - self.prev_net[0]
+            dtx = net[1] - self.prev_net[1]
+            self.net_label.set_text(f"↓ {drx/1024:6.1f} KiB/s  ↑ {dtx/1024:6.1f} KiB/s")
+        self.prev_net = net
+
+        self.refresh_processes()
+        return True
+
+    def refresh_processes(self):
+        # clear
+        while True:
+            child = self.proc_box.get_first_child()
+            if child is None:
+                break
+            self.proc_box.remove(child)
+        self.proc_rows.clear()
+
+        procs = read_processes()
+        # sort by (utime+stime) desc
+        procs.sort(key=lambda p: p["utime"] + p["stime"], reverse=True)
+
+        shown = 0
+        for p in procs:
+            if self.filter_text and self.filter_text not in p["comm"].lower():
+                continue
+            if shown >= 60:
+                break
+            row = Gtk.ListBoxRow()
+            row.pid = p["pid"]
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            box.add_css_class("row")
+            name = Gtk.Label(label=p["comm"], xalign=0)
+            name.add_css_class("row-title")
+            name.set_hexpand(True)
+            box.append(name)
+            pid_lbl = Gtk.Label(label=str(p["pid"]), xalign=1)
+            pid_lbl.add_css_class("row-sub")
+            box.append(pid_lbl)
+            rss = Gtk.Label(label=f"{p['rss']/1048576:6.1f} MiB", xalign=1)
+            rss.add_css_class("value")
+            box.append(rss)
+            row.set_child(box)
+            row.connect("activated", self.on_proc_activated)
+            self.proc_box.append(row)
+            self.proc_rows[p["pid"]] = row
+            shown += 1
+
+    def on_proc_activated(self, row):
+        self.selected_pid = getattr(row, "pid", None)
+        # highlight by removing previous selection styling is implicit
+        self.toast(f"Selected PID {self.selected_pid}")
+
+
+class MonitorApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID)
+
+    def do_activate(self):
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+        install_tokens()
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+        window = self.get_active_window()
+        if window is None:
+            window = MonitorWindow(application=self)
+        window.present()
+
+
+def main(argv):
+    return MonitorApp().run(argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
