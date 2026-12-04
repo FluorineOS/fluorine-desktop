@@ -20,3 +20,24 @@ debian/fluorine-desktop/
 
 # Python bytecode caches from local syntax and smoke checks.
 __pycache__/
+
+# Local AI workflow, agent instructions, and private source-of-truth files
+SOURCE_OF_TRUTH/
+AGENTS.md
+**/AGENTS.md
+CLAUDE.md
+**/CLAUDE.md
+.claude/
+.cursor/
+.cursorrules
+.cline/
+.clinerules
+.roo/
+.roorules
+.opencode/
+opencode.json
+.freebuff/
+.kilo/
+.github/copilot-instructions.md
+.github/instructions/
+*.transcript.jsonl
