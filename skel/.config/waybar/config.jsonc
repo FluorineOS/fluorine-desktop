@@ -7,7 +7,10 @@
     "margin-top": 4,
     "margin-left": 8,
     "margin-right": 8,
-    "modules-left": ["hyprland/workspaces", "hyprland/window"],
+    "modules-left": [
+        "hyprland/workspaces",
+        "hyprland/window"
+    ],
     "modules-right": [
         "clock",
         "custom/control",
@@ -21,7 +24,6 @@
         "tray",
         "custom/power"
     ],
-
     "hyprland/workspaces": {
         "format": "{id}",
         "on-click": "activate",
@@ -32,19 +34,16 @@
             "*": 5
         }
     },
-
     "hyprland/window": {
         "format": "{title}",
         "max-length": 36,
         "separate-outputs": true,
         "tooltip": false
     },
-
     "tray": {
         "icon-size": 16,
         "spacing": 6
     },
-
     "pulseaudio": {
         "format": "{volume}%",
         "format-muted": "MUTE",
@@ -54,7 +53,6 @@
         "on-scroll-up": "flr-osd volume up",
         "on-scroll-down": "flr-osd volume down"
     },
-
     "network": {
         "format-wifi": "Wi-Fi",
         "format-ethernet": "Ethernet",
@@ -67,7 +65,6 @@
         "on-click": "flr-wifi",
         "on-click-right": "flr-osd wifi"
     },
-
     "bluetooth": {
         "format": "BT {status}",
         "format-disabled": "BT off",
@@ -76,9 +73,8 @@
         "tooltip-format-connected": "{controller_alias} {controller_address}\n{device_enumerate}\nLeft-click: Bluetooth manager | Right-click: bluetoothctl",
         "tooltip-format-disabled": "Bluetooth is off\nLeft-click: Bluetooth manager",
         "on-click": "flr-bt",
-        "on-click-right": "flr-tui bluetoothctl"
+        "on-click-right": "flr-bt"
     },
-
     "custom/mode": {
         "exec": "flr-mode status",
         "interval": 30,
@@ -86,14 +82,12 @@
         "tooltip": "Workstation profile: WORK, FOCUS, or PRESENT\nLeft-click: Open the profile picker (SUPER + M)",
         "on-click": "flr-mode"
     },
-
     "custom/system": {
         "format": "SYS",
         "tooltip": "System menu\nLeft-click: Open the menu (SUPER + Escape) | Right-click: Check for updates",
         "on-click": "flr-ctl",
         "on-click-right": "flr-tui flr-update"
     },
-
     "custom/power": {
         "exec": "flr-power waybar",
         "return-type": "json",
@@ -102,27 +96,25 @@
         "on-scroll-up": "flr-power cycle",
         "on-scroll-down": "flr-power cycle"
     },
-
     "custom/notification": {
         "exec": "swaync-client -swb",
         "return-type": "json",
         "format": "{icon}",
         "format-icons": {
-            "notification": "●",
+            "notification": "\u25cf",
             "none": "",
-            "dnd-notification": "●",
-            "dnd-none": "○",
-            "inhibited-notification": "●",
-            "inhibited-none": "○",
-            "dnd-inhibited-notification": "●",
-            "dnd-inhibited-none": "○"
+            "dnd-notification": "\u25cf",
+            "dnd-none": "\u25cb",
+            "inhibited-notification": "\u25cf",
+            "inhibited-none": "\u25cb",
+            "dnd-inhibited-notification": "\u25cf",
+            "dnd-inhibited-none": "\u25cb"
         },
         "tooltip": true,
         "on-click": "swaync-client -t -sw",
         "on-click-right": "swaync-client -d -sw",
         "escape": true
     },
-
     "battery": {
         "format": "{capacity}%",
         "format-charging": "{capacity}% CHG",
@@ -131,15 +123,14 @@
         "states": {
             "warning": 20,
             "critical": 10
-        }
+        },
+        "on-click": "flr-control"
     },
-
     "clock": {
         "format": "{:%d %b  %H:%M}",
         "tooltip-format": "{:%A, %d %B %Y}\n{calendar}",
-        "on-click": "flr-control"
+        "on-click": "flr-calendar"
     },
-
     "custom/control": {
         "format": "CC",
         "tooltip": "Control Centre\nLeft-click: Open quick settings",

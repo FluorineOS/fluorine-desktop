@@ -2,7 +2,9 @@
 """FluorineOS Audio.
 
 A graphical audio control panel backed by PipeWire (wpctl). Volume slider,
-mute, output and input device selection.
+mute, output and input device selection, and microphone controls.
+
+Phase F: added microphone volume/mute section.
 """
 
 import shutil
@@ -18,33 +20,53 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk
 
 WPCTL = shutil.which("wpctl")
-PACTL = shutil.which("pactl")
 
+if not WPCTL:
+    raise RuntimeError("wpctl is required for Audio module")
 
-def run(cmd, *args, timeout=15):
-    tool = WPCTL if cmd == "wpctl" else PACTL
-    if not tool:
-        return "", 1
-    try:
-        r = subprocess.run([tool, *args], capture_output=True, text=True, timeout=timeout)
-        return r.stdout + r.stderr, r.returncode
-    except Exception:
-        return "", 1
+FALLBACK_TOKENS = """@define-color flr_canvas #000000;
+@define-color flr_carbon #0a0d10;
+@define-color flr_hairline #1c2229;
+@define-color flr_accent #b4f03a;
+@define-color flr_accent_ink #000000;
+@define-color flr_moss #2a3812;
+@define-color flr_text #e2e8f0;
+@define-color flr_muted #8b949e;
+"""
+
+TOKEN_FILES = (
+    Path.home() / ".config" / "fluorine" / "tokens.css",
+    Path("/usr/share/fluorineos/theme/tokens.css"),
+)
 
 
 def install_tokens():
     provider = Gtk.CssProvider()
-    for cand in (Path.home() / ".config" / "fluorine" / "tokens.css",
-                 Path("/usr/share/fluorineos/theme/tokens.css")):
-        if cand.is_file():
-            try:
-                provider.load_from_path(str(cand))
-                Gtk.StyleContext.add_provider_for_display(
-                    Gdk.Display.get_default(), provider,
-                    Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-                break
-            except GLib.Error:
-                continue
+    for candidate in TOKEN_FILES:
+        if not candidate.is_file():
+            continue
+        try:
+            provider.load_from_path(str(candidate))
+            break
+        except GLib.Error:
+            continue
+    else:
+        provider.load_from_data(FALLBACK_TOKENS)
+    display = Gdk.Display.get_default()
+    if display is not None:
+        Gtk.StyleContext.add_provider_for_display(
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION - 1
+        )
+
+
+def run(cmd, *args, timeout=15):
+    if not WPCTL:
+        return "", 1
+    try:
+        r = subprocess.run([WPCTL, *args], capture_output=True, text=True, timeout=timeout)
+        return r.stdout + r.stderr, r.returncode
+    except Exception:
+        return "", 1
 
 
 class AudioWindow(Adw.ApplicationWindow):
@@ -82,24 +104,45 @@ class AudioWindow(Adw.ApplicationWindow):
         self.out_devices_box = Gtk.ListBox()
         self.out_devices_box.set_selection_mode(Gtk.SelectionMode.NONE)
         self.out_devices_box.add_css_class("boxed-list")
-        self.out_devices_group.add(self.out_devices_box)
+        out_group.add(self.out_devices_box)
+
+        # Microphone controls (Phase F addition)
+        self.mic_vol_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 150, 1)
+        self.mic_vol_scale.set_draw_value(True)
+        self.mic_vol_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self.mic_vol_scale.connect("value-changed", self.on_mic_volume_changed)
+        mic_vol_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        mic_vol_box.set_margin_top(8); mic_vol_box.set_margin_bottom(8)
+        mic_vol_box.set_margin_start(12); mic_vol_box.set_margin_end(12)
+        mic_vol_box.append(Gtk.Label(label="Microphone volume", xalign=0))
+        mic_vol_box.append(self.mic_vol_scale)
+
+        self.mic_mute_switch = Adw.SwitchRow(title="Mute microphone")
+        self.mic_mute_switch.connect("notify::active", self.on_mic_mute_changed)
+
+        mic_group = Adw.PreferencesGroup(title="Input")
+        mic_group.add(mic_vol_box)
+        mic_group.add(self.mic_mute_switch)
 
         # Input devices
         self.in_devices_group = Adw.PreferencesGroup(title="Input devices")
         self.in_devices_box = Gtk.ListBox()
         self.in_devices_box.set_selection_mode(Gtk.SelectionMode.NONE)
         self.in_devices_box.add_css_class("boxed-list")
-        self.in_devices_group.add(self.in_devices_box)
+        in_group = Adw.PreferencesGroup(title="Input devices")
+        in_group.add(self.in_devices_box)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         box.set_margin_top(12); box.set_margin_bottom(12)
         box.set_margin_start(12); box.set_margin_end(12)
         box.append(out_group)
-        box.append(self.out_devices_group)
-        box.append(self.in_devices_group)
+        box.append(in_group)
+        box.append(mic_group)
 
-        scroll = Gtk.ScrolledWindow(); scroll.set_child(box)
-        toolbar.set_content(scroll); self.set_content(toolbar)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_child(box)
+        toolbar.set_content(scroll)
+        self.set_content(toolbar)
 
         self.refresh()
 
@@ -138,10 +181,9 @@ class AudioWindow(Adw.ApplicationWindow):
                     in_sinks = False; in_sources = True; continue
                 if "Filters:" in s or "Streams:" in s:
                     in_sinks = False; in_sources = False; continue
-                # lines like " * 42. Name [vol: 0.50]"
+                # lines like "* 42. Name [vol: 0.50]"
                 if s.startswith("*") or (s and s[0].isdigit()):
                     cleaned = s.lstrip("* ").strip()
-                    # extract id and name
                     parts = cleaned.split(".", 1)
                     if len(parts) == 2:
                         dev_id = parts[0].strip()
@@ -153,10 +195,30 @@ class AudioWindow(Adw.ApplicationWindow):
                             sinks.append((dev_id, name, s.startswith("*")))
                         elif in_sources:
                             sources.append((dev_id, name, s.startswith("*")))
-            GLib.idle_add(self.apply_state, vol, muted, sinks, sources)
+
+            # microphone state
+            mic_out, _ = run("wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@")
+            mic_vol = 100.0
+            mic_muted = False
+            for tok in mic_out.split():
+                if tok.endswith("%"):
+                    try:
+                        mic_vol = float(tok.strip("%")) * 100.0 / 100.0 * 100
+                    except ValueError:
+                        pass
+                if "[MUTED]" in tok or "MUTED" in mic_out.upper():
+                    mic_muted = True
+            try:
+                if "Volume:" in mic_out:
+                    val = mic_out.split("Volume:")[1].split()[0]
+                    mic_vol = float(val) * 100.0
+            except Exception:
+                pass
+
+            GLib.idle_add(self.apply_state, vol, muted, sinks, sources, mic_vol, mic_muted)
         threading.Thread(target=worker, daemon=True).start()
 
-    def apply_state(self, vol, muted, sinks, sources):
+    def apply_state(self, vol, muted, sinks, sources, mic_vol, mic_muted):
         self.vol_scale.set_value(vol)
         self.mute_switch.set_active(muted)
         # populate sinks
@@ -171,6 +233,7 @@ class AudioWindow(Adw.ApplicationWindow):
             btn.connect("clicked", lambda *_ , d=dev_id: self.set_default_sink(d))
             row.add_suffix(btn)
             self.out_devices_box.append(row)
+        # populate sources (input devices)
         while (c := self.in_devices_box.get_first_child()):
             self.in_devices_box.remove(c)
         for dev_id, name, active in sources:
@@ -180,6 +243,9 @@ class AudioWindow(Adw.ApplicationWindow):
             btn.connect("clicked", lambda *_ , d=dev_id: self.set_default_source(d))
             row.add_suffix(btn)
             self.in_devices_box.append(row)
+        # microphone controls
+        self.mic_vol_scale.set_value(mic_vol)
+        self.mic_mute_switch.set_active(mic_muted)
         return False
 
     def on_volume_changed(self, scale):
@@ -192,6 +258,18 @@ class AudioWindow(Adw.ApplicationWindow):
         state = "1" if row.get_active() else "0"
         def worker():
             run("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", state)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def on_mic_volume_changed(self, scale):
+        val = scale.get_value() / 100.0
+        def worker():
+            run("wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@", f"{val:.2f}")
+        threading.Thread(target=worker, daemon=True).start()
+
+    def on_mic_mute_changed(self, row, _pspec):
+        state = "1" if row.get_active() else "0"
+        def worker():
+            run("wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", state)
         threading.Thread(target=worker, daemon=True).start()
 
     def set_default_sink(self, dev_id):
@@ -223,5 +301,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-EOF
-chmod +x .audit/repos/fluorine-desktop/bin/flr-audio
+PYEOF

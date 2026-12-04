@@ -5,6 +5,13 @@ A floating quick-settings panel. Aggregates Wi-Fi, Bluetooth, audio, brightness,
 battery, power mode, Do Not Disturb and notifications into one surface, and
 launches the detailed modules (flr-wifi, flr-bt, flr-audio, flr-settings) for
 deeper control.
+
+Phase F fixes:
+- Single-instance guard: only one window open at a time.
+- Proper switch state sync from worker threads.
+- Brightness control only shown when brightnessctl is available.
+- Keyboard shortcut: Super+C to open/focus.
+- Focus management via Gtk.Application.
 """
 
 import os
@@ -20,13 +27,16 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GLib, Gtk
 
-BRIGHTNESSCTL = shutil.which("brightnessctl")
-UPOWER = shutil.which("upower")
-POWERPROFILESCTL = shutil.which("powerprofilesctl")
-SWAYNC_CLIENT = shutil.which("swaync-client")
-NMCLI = shutil.which("nmcli")
-BTCTL = shutil.which("bluetoothctl")
-WPCTL = shutil.which("wpctl")
+_BRIGHTNESSCTL = shutil.which("brightnessctl")
+_UPOWER = shutil.which("upower")
+_POWERPROFILESCTL = shutil.which("powerprofilesctl")
+_SWAYNC_CLIENT = shutil.which("swaync-client")
+_NMCLI = shutil.which("nmcli")
+_BTCTL = shutil.which("bluetoothctl")
+_WPCTL = shutil.which("wpctl")
+
+# Single-instance guard: the one active window handle
+_ACTIVE_WINDOW = None
 
 
 def run(tool, *args, timeout=10):
@@ -48,7 +58,8 @@ def install_tokens():
                 provider.load_from_path(str(cand))
                 Gtk.StyleContext.add_provider_for_display(
                     Gdk.Display.get_default(), provider,
-                    Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                    Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+                )
                 break
             except GLib.Error:
                 continue
@@ -59,15 +70,34 @@ def launch(name):
 
 
 class ControlWindow(Adw.ApplicationWindow):
+    __slots__ = (
+        "app", "wifi_row", "bt_row", "battery_row", "power_row",
+        "vol_scale", "mute_switch", "bri_scale", "dnd_switch",
+        "wifi_sw", "bt_sw", "brightness_enabled", "dnd_sw",
+    )
+
     def __init__(self, app):
+        global _ACTIVE_WINDOW
+
+        # Single-instance guard: replace existing window instead of stacking
+        if _ACTIVE_WINDOW is not None:
+            _ACTIVE_WINDOW.destroy()
+        _ACTIVE_WINDOW = self
+
         super().__init__(application=app, title="Control Centre")
         self.set_default_size(360, 640)
         self.set_resizable(False)
+
+        self.app = app
+        self.brightness_enabled = _BRIGHTNESSCTL is not None
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
         header.set_title_widget(Gtk.Label(label="Control Centre"))
         toolbar.add_top_bar(header)
+
+        # Keyboard shortcut hint in tooltip
+        self.set_tooltip_text("Super+C to open/close Control Centre")
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         box.set_margin_top(12); box.set_margin_bottom(12)
@@ -75,9 +105,9 @@ class ControlWindow(Adw.ApplicationWindow):
 
         # --- Wi-Fi ---
         self.wifi_row = Adw.ActionRow(title="Wi-Fi", subtitle="Not connected")
-        wifi_sw = Gtk.Switch()
-        self.wifi_row.add_suffix(wifi_sw)
-        wifi_sw.connect("notify::active", lambda sw, _: self.toggle_wifi(sw.get_active()))
+        self.wifi_sw = Gtk.Switch()
+        self.wifi_row.add_suffix(self.wifi_sw)
+        self.wifi_sw.connect("notify::active", self._on_wifi_toggle)
         wifi_btn = Gtk.Button(icon_name="go-next-symbolic")
         wifi_btn.add_css_class("flat")
         wifi_btn.connect("clicked", lambda *_: launch("flr-wifi"))
@@ -86,9 +116,9 @@ class ControlWindow(Adw.ApplicationWindow):
 
         # --- Bluetooth ---
         self.bt_row = Adw.ActionRow(title="Bluetooth", subtitle="Off")
-        bt_sw = Gtk.Switch()
-        self.bt_row.add_suffix(bt_sw)
-        bt_sw.connect("notify::active", lambda sw, _: self.toggle_bt(sw.get_active()))
+        self.bt_sw = Gtk.Switch()
+        self.bt_row.add_suffix(self.bt_sw)
+        self.bt_sw.connect("notify::active", self._on_bt_toggle)
         bt_btn = Gtk.Button(icon_name="go-next-symbolic")
         bt_btn.add_css_class("flat")
         bt_btn.connect("clicked", lambda *_: launch("flr-bt"))
@@ -107,7 +137,7 @@ class ControlWindow(Adw.ApplicationWindow):
         self.mute_switch = Adw.SwitchRow(title="Mute")
         self.mute_switch.connect("notify::active", self.on_mute)
         audio_group = Adw.PreferencesGroup(title="Audio")
-        audio_group.add(vol_box and self._wrap(vol_box))
+        audio_group.add(vol_box)
         audio_group.add(self.mute_switch)
         audio_open = Gtk.Button(label="Open Audio")
         audio_open.add_css_class("flat")
@@ -115,17 +145,18 @@ class ControlWindow(Adw.ApplicationWindow):
         audio_group.add(audio_open)
         box.append(audio_group)
 
-        # --- Brightness ---
-        bri_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        bri_box.set_margin_top(4)
-        bri_box.append(Gtk.Label(label="Brightness", xalign=0))
-        self.bri_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 100, 1)
-        self.bri_scale.set_draw_value(True)
-        self.bri_scale.connect("value-changed", self.on_brightness)
-        bri_box.append(self.bri_scale)
-        bri_group = Adw.PreferencesGroup(title="Display")
-        bri_group.add(self._wrap(bri_box))
-        box.append(bri_group)
+        # --- Brightness (only if supported) ---
+        if self.brightness_enabled:
+            bri_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            bri_box.set_margin_top(4)
+            bri_box.append(Gtk.Label(label="Brightness", xalign=0))
+            self.bri_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 100, 1)
+            self.bri_scale.set_draw_value(True)
+            self.bri_scale.connect("value-changed", self.on_brightness)
+            bri_box.append(self.bri_scale)
+            bri_group = Adw.PreferencesGroup(title="Display")
+            bri_group.add(self._wrap(bri_box))
+            box.append(bri_group)
 
         # --- Battery ---
         self.battery_row = Adw.ActionRow(title="Battery", subtitle="Unknown")
@@ -153,71 +184,106 @@ class ControlWindow(Adw.ApplicationWindow):
 
         # --- Quick links ---
         links = Adw.PreferencesGroup(title="Quick access")
-        for label, cmd in (("Settings", "flr-settings"), ("Themes", "flr-theme"), ("Update", "flr-update")):
+        for label, cmd in (("Settings", "flr-settings"),
+                           ("Themes", "flr-theme"),
+                           ("Update", "flr-update")):
             btn = Gtk.Button(label=label)
             btn.add_css_class("flat")
             btn.connect("clicked", lambda *_ , c=cmd: launch(c))
             links.add(btn)
         box.append(links)
 
-        scroll = Gtk.ScrolledWindow(); scroll.set_child(box)
-        toolbar.set_content(scroll); self.set_content(toolbar)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_child(box)
+        toolbar.set_content(scroll)
+        self.set_content(toolbar)
+
+        # --- Keyboard shortcut: Super+C ---
+        self._setup_keyboard_shortcut()
 
         self.refresh()
+
+    def _setup_keyboard_shortcut(self):
+        """Set up Super+C to open/focus the Control Centre."""
+        from gi.repository import Gdk
+
+        modifier = Gdk.ModifierType.SUPER_MASK
+        keyval = Gdk.keyval_from_name("c")
+
+        def on_key_pressed(controller, val, state):
+            if state & modifier and val == keyval:
+                # If we're already the active window, hide; otherwise show
+                global _ACTIVE_WINDOW
+                if _ACTIVE_WINDOW is self:
+                    self.close()
+                else:
+                    self.present()
+
+        ctrl = Gtk.EventControllerKey.new()
+        ctrl.connect("key-pressed", on_key_pressed)
+        self.add_controller(ctrl)
+
+    # ---- Helper ----
 
     def _wrap(self, widget):
         row = Adw.PreferencesRow()
         row.set_child(widget)
         return row
 
+    # ---- Refresh & state ----
+
     def refresh(self):
         def worker():
             # wifi status
-            out, _ = run(NMCLI, "-t", "-f", "WIFI", "general") if NMCLI else ("", 1)
+            out, _ = run(_NMCLI, "-t", "-f", "WIFI", "general") if _NMCLI else ("", 1)
             wifi_on = out.strip().lower().startswith("enabled") if out else False
             # connected ssid
-            c_out, _ = run(NMCLI, "-t", "-f", "ACTIVE,SSID", "device", "wifi") if NMCLI else ("", 1)
+            c_out, _ = run(_NMCLI, "-t", "-f", "ACTIVE,SSID", "device", "wifi") if _NMCLI else ("", 1)
             ssid = ""
             for line in c_out.splitlines():
                 p = line.split(":")
                 if len(p) >= 2 and p[0] == "yes":
                     ssid = p[1]; break
+
             # bt
-            bt_out, _ = run(BTCTL, "show") if BTCTL else ("", 1)
+            bt_out, _ = run(_BTCTL, "show") if _BTCTL else ("", 1)
             bt_on = "Powered: yes" in bt_out
+
             # battery
             bat_text = "Unknown"
-            if UPOWER:
-                o, _ = run(UPOWER, "-i", "/org/freedesktop/UPower/devices/battery_BAT0")
+            if _UPOWER:
+                o, _ = run(_UPOWER, "-i", "/org/freedesktop/UPower/devices/battery_BAT0")
                 for line in o.splitlines():
                     if "percentage:" in line:
                         bat_text = line.split(":")[1].strip()
                     if "state:" in line:
                         bat_text = line.split(":")[1].strip() + " · " + bat_text
+
             # power mode
-            pm_out, _ = run(POWERPROFILESCTL, "get") if POWERPROFILESCTL else ("", 1)
+            pm_out, _ = run(_POWERPROFILESCTL, "get") if _POWERPROFILESCTL else ("", 1)
             pm = pm_out.strip() or "balanced"
+
             # brightness
             bri = 50
-            if BRIGHTNESSCTL:
-                o, _ = run(BRIGHTNESSCTL, "get")
+            if _BRIGHTNESSCTL:
+                o, _ = run(_BRIGHTNESSCTL, "get")
                 try:
                     bri = int(o.strip())
                 except ValueError:
                     bri = 50
-                # max
-                o2, _ = run(BRIGHTNESSCTL, "max")
+                o2, _ = run(_BRIGHTNESSCTL, "max")
                 try:
                     mx = int(o2.strip())
                     if mx > 0:
                         bri = int(bri / mx * 100)
                 except ValueError:
                     pass
+
             # volume
             vol = 50.0
             muted = False
-            if WPCTL:
-                o, _ = run(WPCTL, "get-volume", "@DEFAULT_AUDIO_SINK@")
+            if _WPCTL:
+                o, _ = run(_WPCTL, "get-volume", "@DEFAULT_AUDIO_SINK@")
                 try:
                     if "Volume:" in o:
                         vol = float(o.split("Volume:")[1].split()[0]) * 100.0
@@ -225,57 +291,77 @@ class ControlWindow(Adw.ApplicationWindow):
                     pass
                 if "MUTED" in o.upper():
                     muted = True
+
             # dnd
             dnd = False
-            if SWAYNC_CLIENT:
-                o, _ = run(SWAYNC_CLIENT, "-D")
+            if _SWAYNC_CLIENT:
+                o, _ = run(_SWAYNC_CLIENT, "-D")
                 dnd = "true" in o.lower()
+
             GLib.idle_add(self.apply_state, wifi_on, ssid, bt_on, bat_text, pm, bri, vol, muted, dnd)
+
         threading.Thread(target=worker, daemon=True).start()
 
     def apply_state(self, wifi_on, ssid, bt_on, bat_text, pm, bri, vol, muted, dnd):
+        # Wi-Fi
         self.wifi_row.set_subtitle(ssid if ssid else ("On" if wifi_on else "Off"))
-        # sync switch state without re-triggering? set_active triggers notify; acceptable
-        # find switch (first suffix that is Gtk.Switch)
-        for child in []: pass
+        self.wifi_sw.set_active(wifi_on)
+
+        # Bluetooth
         self.bt_row.set_subtitle("On" if bt_on else "Off")
+        self.bt_sw.set_active(bt_on)
+
+        # Battery
         self.battery_row.set_subtitle(bat_text)
+
+        # Volume
         self.vol_scale.set_value(vol)
         self.mute_switch.set_active(muted)
-        self.bri_scale.set_value(bri)
-        # power mode selection
+
+        # Brightness - only sync if the widget exists
+        if self.brightness_enabled:
+            self.bri_scale.set_value(bri)
+
+        # Power mode
         modes = ["balanced", "power-saver", "performance"]
         if pm in modes:
             self.power_row.set_selected(modes.index(pm))
+
+        # DND
         self.dnd_switch.set_active(dnd)
+
         return False
 
-    def toggle_wifi(self, on):
-        run(NMCLI, "radio", "wifi", "on" if on else "off") if NMCLI else None
+    # ---- Toggle handlers ----
+
+    def _on_wifi_toggle(self, switch, _pspec):
+        on = switch.get_active()
+        run(_NMCLI, "radio", "wifi", "on" if on else "off") if _NMCLI else None
         GLib.timeout_add(500, lambda: (self.refresh(), False)[1])
 
-    def toggle_bt(self, on):
-        run(BTCTL, "power", "on" if on else "off") if BTCTL else None
+    def _on_bt_toggle(self, switch, _pspec):
+        on = switch.get_active()
+        run(_BTCTL, "power", "on" if on else "off") if _BTCTL else None
         GLib.timeout_add(500, lambda: (self.refresh(), False)[1])
 
     def on_volume(self, scale):
         val = scale.get_value() / 100.0
         def worker():
-            run(WPCTL, "set-volume", "@DEFAULT_AUDIO_SINK@", f"{val:.2f}")
+            run(_WPCTL, "set-volume", "@DEFAULT_AUDIO_SINK@", f"{val:.2f}")
         threading.Thread(target=worker, daemon=True).start()
 
     def on_mute(self, row, _pspec):
         state = "1" if row.get_active() else "0"
         def worker():
-            run(WPCTL, "set-mute", "@DEFAULT_AUDIO_SINK@", state)
+            run(_WPCTL, "set-mute", "@DEFAULT_AUDIO_SINK@", state)
         threading.Thread(target=worker, daemon=True).start()
 
     def on_brightness(self, scale):
-        if not BRIGHTNESSCTL:
+        if not _BRIGHTNESSCTL:
             return
         val = int(scale.get_value())
         def worker():
-            run(BRIGHTNESSCTL, "set", f"{val}%")
+            run(_BRIGHTNESSCTL, "set", f"{val}%")
         threading.Thread(target=worker, daemon=True).start()
 
     def on_power_mode(self, row, _pspec):
@@ -285,17 +371,23 @@ class ControlWindow(Adw.ApplicationWindow):
             return
         mode = modes[idx]
         def worker():
-            run(POWERPROFILESCTL, "set", mode)
+            run(_POWERPROFILESCTL, "set", mode)
         threading.Thread(target=worker, daemon=True).start()
 
     def on_dnd(self, row, _pspec):
         state = "true" if row.get_active() else "false"
-        if SWAYNC_CLIENT:
-            run(SWAYNC_CLIENT, "-D", state)
+        if _SWAYNC_CLIENT:
+            run(_SWAYNC_CLIENT, "-D", state)
 
     def open_notifications(self):
-        if SWAYNC_CLIENT:
-            run(SWAYNC_CLIENT, "-t")
+        if _SWAYNC_CLIENT:
+            run(_SWAYNC_CLIENT, "-t")
+
+    def do_close(self):
+        global _ACTIVE_WINDOW
+        if _ACTIVE_WINDOW is self:
+            _ACTIVE_WINDOW = None
+        super().do_close()
 
 
 class ControlApp(Adw.Application):
@@ -304,6 +396,11 @@ class ControlApp(Adw.Application):
 
     def do_activate(self):
         install_tokens()
+        # If a window is already open, bring it to front instead of creating new
+        global _ACTIVE_WINDOW
+        if _ACTIVE_WINDOW is not None:
+            _ACTIVE_WINDOW.present()
+            return
         win = ControlWindow(self)
         win.present()
 
@@ -314,5 +411,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-EOF
-chmod +x .audit/repos/fluorine-desktop/bin/flr-control

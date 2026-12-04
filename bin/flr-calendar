@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""FluorineOS Calendar.
+
+A small, polished calendar window that appears on click from the Waybar clock.
+Uses Gtk.Calendar with Fluorine theme styling.
+"""
+
+import sys
+from datetime import datetime
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import Adw, Gdk, GLib, Gtk
+
+APP_ID = "org.fluorineos.Calendar"
+
+FALLBACK_TOKENS = """@define-color flr_canvas #000000;
+@define-color flr_carbon #0a0d10;
+@define-color flr_hairline #1c2229;
+@define-color flr_accent #b4f03a;
+@define-color flr_accent_ink #000000;
+@define-color flr_moss #2a3812;
+@define-color flr_text #e2e8f0;
+@define-color flr_muted #8b949e;
+"""
+
+TOKEN_FILES = (
+    Path.home() / ".config" / "fluorine" / "tokens.css",
+    Path("/usr/share/fluorineos/theme/tokens.css"),
+)
+
+
+def install_tokens():
+    provider = Gtk.CssProvider()
+    for candidate in TOKEN_FILES:
+        if not candidate.is_file():
+            continue
+        try:
+            provider.load_from_path(str(candidate))
+            break
+        except GLib.Error:
+            continue
+    else:
+        provider.load_from_data(FALLBACK_TOKENS)
+    display = Gdk.Display.get_default()
+    if display is not None:
+        Gtk.StyleContext.add_provider_for_display(
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION - 1
+        )
+
+
+CSS = """window {
+    background-color: @flr_canvas;
+    color: @flr_text;
+    font-family: "Space Grotesk", sans-serif;
+    font-size: 13px;
+}
+headerbar {
+    background: @flr_carbon;
+    border-bottom: 1.5px solid @flr_hairline;
+    box-shadow: none;
+    min-height: 40px;
+}
+.button {
+    background: transparent;
+    color: @flr_muted;
+    padding: 6px 12px;
+    border: none;
+    min-height: 0;
+}
+.button:hover { background: @flr_moss; color: @flr_text; }
+"""
+
+import calendar as cal_module
+
+
+class CalendarWindow(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Calendar")
+        self.set_default_size(260, 280)
+        self.set_resizable(False)
+
+        install_tokens()
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+        # Header bar with navigation
+        header = Adw.HeaderBar()
+        header.set_show_title_buttons(False)
+        self.set_titlebar(header)
+
+        nav_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        nav_box.set_halign(Gtk.Align.CENTER)
+        nav_box.set_valign(Gtk.Align.CENTER)
+
+        prev_btn = Gtk.Button(label="<")
+        prev_btn.connect("clicked", self.on_prev_month)
+        nav_box.append(prev_btn)
+
+        self.month_label = Gtk.Label()
+        self.month_label.add_css_class("title")
+        self.month_label.set_label(datetime.now().strftime("%B %Y"))
+        nav_box.append(self.month_label)
+
+        next_btn = Gtk.Button(label=">")
+        next_btn.connect("clicked", self.on_next_month)
+        nav_box.append(next_btn)
+
+        header.pack_end(nav_box)
+
+        # Gtk Calendar widget
+        self.cal = Gtk.Calendar()
+        self.cal.add_css_class("calendar")
+        # Today highlight
+        try:
+            today = datetime.now()
+            self.cal.select_month(today.month - 1, today.year)
+            self.cal.select_day(today.day)
+        except Exception:
+            pass
+        self.populate_from_calendar()
+        self.set_content(self.cal)
+
+        # Connect day selection - just close on double-click
+        self.cal.connect("day-selected-double", self.on_day_selected)
+
+    def populate_from_calendar(self):
+        """Sync the label with the calendar's current month."""
+        year, month = self.cal.get_date()
+        self.month_label.set_label(cal_module.month_name[month] + " " + str(year))
+
+    def on_prev_month(self, _w):
+        year, month = self.cal.get_date()
+        if month <= 1:
+            month = 12
+            year -= 1
+        else:
+            month -= 1
+        self.cal.select_month(month - 1, year)
+        self.populate_from_calendar()
+
+    def on_next_month(self, _w):
+        year, month = self.cal.get_date()
+        if month >= 12:
+            month = 1
+            year += 1
+        else:
+            month += 1
+        self.cal.select_month(month - 1, year)
+        self.populate_from_calendar()
+
+    def on_day_selected(self, widget):
+        year, month, day = widget.get_date()
+        self.close()
+
+
+class CalendarApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID)
+
+    def do_activate(self):
+        install_tokens()
+        win = CalendarWindow(self)
+        win.present()
+
+
+def main():
+    return CalendarApp().run()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
+PYEOF
