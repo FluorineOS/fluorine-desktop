@@ -8,5 +8,5 @@ Icon=flr-settings
 Terminal=false
 StartupNotify=true
 Categories=Settings;
-Keywords=settings;control;appearance;wallpaper;shader;display;network;audio;snapshot;
+Keywords=settings;control;appearance;wallpaper;shader;display;network;audio;snapshot;accounts;security;devices;applications;updates;
 StartupWMClass=org.fluorineos.Settings

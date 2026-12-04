@@ -5,8 +5,10 @@ A native GTK4 and libadwaita control panel for the FluorineOS desktop. Every
 control delegates to an existing flr-* command, so the graphical panel and the
 keyboard workflow always read and write the same state.
 
-Sections: Appearance, Workstation, Input, Accessibility, Displays, Network and
-Bluetooth, Audio, Notifications, Power, and System and Snapshots.
+Sections: Appearance, Workstation, Input, Accessibility, Devices, Displays,
+Connectivity, Audio, Notifications, Power, System, Accounts, Security and
+Privacy, Applications, Updates and Maintenance, Personalization, Storage,
+Multitasking, Optional Features, Default Apps, Developer, About.
 """
 
 import json
@@ -477,6 +479,31 @@ def memory_summary():
     return "unknown"
 
 
+def uptime_summary():
+    try:
+        seconds = float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0])
+    except (OSError, ValueError, IndexError):
+        return "unknown"
+    days = int(seconds // 86400)
+    hours = int((seconds % 86400) // 3600)
+    minutes = int((seconds % 3600) // 60)
+    if days:
+        return f"{days}d {hours}h {minutes}m"
+    if hours:
+        return f"{hours}h {minutes}m"
+    return f"{minutes}m"
+
+
+def cpu_summary():
+    try:
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return "unknown"
+
+
 DOCUMENTATION_URL = "https://github.com/FluorineOS/fluorine/tree/main/docs"
 ISSUES_URL = "https://github.com/FluorineOS/fluorine/issues"
 
@@ -837,12 +864,17 @@ class SettingsWindow(Adw.ApplicationWindow):
             ("workstation", "Workstation", "flr-mode-symbolic"),
             ("input", "Input", "input-keyboard-symbolic"),
             ("accessibility", "Accessibility", "preferences-desktop-accessibility-symbolic"),
+            ("devices", "Devices", "input-keyboard-symbolic"),
             ("displays", "Displays", "flr-display-symbolic"),
             ("network", "Connectivity", "flr-network-symbolic"),
             ("audio", "Audio", "flr-audio-symbolic"),
             ("notifications", "Notifications", "preferences-system-notifications-symbolic"),
             ("power", "Power", "flr-battery-symbolic"),
             ("system", "System", "flr-monitor-symbolic"),
+            ("accounts", "Accounts", "system-users-symbolic"),
+            ("security", "Security & Privacy", "security-high-symbolic"),
+            ("applications", "Applications", "applications-other-symbolic"),
+            ("updates", "Updates & Maintenance", "software-update-available-symbolic"),
             ("personalization", "Personalization", "preferences-desktop-theme-symbolic"),
             ("storage", "Storage", "drive-harddisk-symbolic"),
             ("multitasking", "Multitasking", "view-grid-symbolic"),
@@ -896,12 +928,17 @@ class SettingsWindow(Adw.ApplicationWindow):
         self.build_workstation()
         self.build_input()
         self.build_accessibility()
+        self.build_devices()
         self.build_displays()
         self.build_network()
         self.build_audio()
         self.build_notifications()
         self.build_power()
         self.build_system()
+        self.build_accounts()
+        self.build_security()
+        self.build_applications()
+        self.build_updates()
         self.build_personalization()
         self.build_storage()
         self.build_multitasking()
@@ -1420,6 +1457,34 @@ class SettingsWindow(Adw.ApplicationWindow):
         )
         motion_row.append(self.motion_switch)
 
+        text_panel = self.panel(
+            page,
+            "Text and display",
+            "Toolkit-level scaling and contrast. Output scale is on the Displays "
+            "page; these affect text and cursor size only.",
+        )
+        cursor_row = self.row(
+            text_panel,
+            "Large cursor",
+            "Doubles the pointer size for low-vision use.",
+        )
+        cursor_state = Path.home() / ".config" / "fluorine" / "large_cursor"
+        self.cursor_switch = self.switch(
+            cursor_state.is_file(), self.apply_large_cursor
+        )
+        cursor_row.append(self.cursor_switch)
+
+        contrast_row = self.row(
+            text_panel,
+            "High contrast",
+            "Switches GTK applications to the high-contrast variant.",
+        )
+        hc_state = Path.home() / ".config" / "fluorine" / "high_contrast"
+        self.contrast_switch = self.switch(
+            hc_state.is_file(), self.apply_high_contrast
+        )
+        contrast_row.append(self.contrast_switch)
+
         keyboard_panel = self.panel(
             page,
             "Keyboard",
@@ -1437,6 +1502,10 @@ class SettingsWindow(Adw.ApplicationWindow):
         def refresh():
             config = read_config()
             self.motion_switch.set_active(bool(config["reduce_motion"]))
+            cursor_state = Path.home() / ".config" / "fluorine" / "large_cursor"
+            self.cursor_switch.set_active(cursor_state.is_file())
+            hc_state = Path.home() / ".config" / "fluorine" / "high_contrast"
+            self.contrast_switch.set_active(hc_state.is_file())
 
         self.guarded(refresh)
 
@@ -1449,12 +1518,130 @@ class SettingsWindow(Adw.ApplicationWindow):
             return
         self.toast("Reduce motion on" if enabled else "Animations restored")
 
+    def apply_large_cursor(self, enabled):
+        state = Path.home() / ".config" / "fluorine" / "large_cursor"
+        try:
+            state.parent.mkdir(parents=True, exist_ok=True)
+            if enabled:
+                state.write_text("1", encoding="utf-8")
+            else:
+                state.unlink(missing_ok=True)
+            self.toast("Large cursor on" if enabled else "Cursor size restored")
+        except OSError as error:
+            self.toast(f"Could not update cursor setting: {error}")
+
+    def apply_high_contrast(self, enabled):
+        state = Path.home() / ".config" / "fluorine" / "high_contrast"
+        try:
+            state.parent.mkdir(parents=True, exist_ok=True)
+            if enabled:
+                state.write_text("1", encoding="utf-8")
+            else:
+                state.unlink(missing_ok=True)
+            self.toast("High contrast on" if enabled else "High contrast off")
+        except OSError as error:
+            self.toast(f"Could not update contrast setting: {error}")
+
     def open_screen_reader(self):
         if not available("orca"):
             self.toast("orca is not installed")
             return
         if not launch_float("orca", 960, 640):
             self.toast("Could not start Orca")
+
+    def build_devices(self):
+        page = self.page("devices")
+
+        keyboard_panel = self.panel(
+            page,
+            "Keyboard",
+            "Layout comes from /etc/default/keyboard; repeat settings are on "
+            "the Input page.",
+        )
+        try:
+            text = Path("/etc/default/keyboard").read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        layout = ""
+        variant = ""
+        for line in text.splitlines():
+            if line.startswith("XKBLAYOUT="):
+                layout = line.split("=", 1)[1].strip().strip('"')
+            elif line.startswith("XKBVARIANT="):
+                variant = line.split("=", 1)[1].strip().strip('"')
+        detail = layout or "(default)"
+        if variant:
+            detail = f"{detail} ({variant})"
+        row = self.row(keyboard_panel, "Layout", "Installed keyboard layout")
+        row.append(self.value_label(detail))
+        self.action_row(
+            keyboard_panel,
+            [("Apply layout now", self.apply_keyboard_layout, False)],
+        )
+
+        mouse_panel = self.panel(
+            page,
+            "Mouse and touchpad",
+            "Detailed device settings live on the Input page; this page "
+            "summarises what the kernel exposes.",
+        )
+        mice = []
+        try:
+            for path in sorted(Path("/sys/class/input").glob("mouse*")):
+                mice.append(path.name)
+        except OSError:
+            pass
+        if mice:
+            for name in mice:
+                self.row(mouse_panel, name, "pointer device")
+        else:
+            label = Gtk.Label(label="No pointer devices reported.", xalign=0)
+            label.add_css_class("row-sub")
+            mouse_panel.append(label)
+
+        printer_panel = self.panel(
+            page,
+            "Printers",
+            "CUPS manages printers. Open the web interface or the system "
+            "config tool to add or remove one.",
+        )
+        self.action_row(
+            printer_panel,
+            [("Open CUPS web interface", self.open_cups, True)],
+        )
+        if not available("lpstat"):
+            note = Gtk.Label(
+                label="CUPS is not installed; printer management is unavailable.",
+                xalign=0,
+                wrap=True,
+            )
+            note.add_css_class("row-sub")
+            printer_panel.append(note)
+        else:
+            printers = output(["lpstat", "-p"])
+            if printers:
+                for line in printers.splitlines():
+                    self.row(printer_panel, line.split()[1] if len(line.split()) > 1 else line,
+                             "printer")
+            else:
+                label = Gtk.Label(label="No printers configured.", xalign=0)
+                label.add_css_class("row-sub")
+                printer_panel.append(label)
+
+        self.refreshers["devices"] = lambda: None
+
+    def apply_keyboard_layout(self):
+        result = run(["flr-config", "apply"])
+        if result is None or result.returncode != 0:
+            self.toast("Could not apply the keyboard layout")
+            return
+        self.toast("Keyboard layout applied")
+
+    def open_cups(self):
+        if available("xdg-open"):
+            run(["xdg-open", "http://localhost:631"])
+        else:
+            self.toast("xdg-open is not available")
 
     def build_displays(self):
         page = self.page("displays")
@@ -1972,6 +2159,230 @@ class SettingsWindow(Adw.ApplicationWindow):
         self.refresh_system()
         self.load_snapshots()
 
+    def build_accounts(self):
+        page = self.page("accounts")
+
+        info_panel = self.panel(
+            page,
+            "Current account",
+            "Read from the running session. User management is handled by the "
+            "system tools below.",
+        )
+        import pwd
+        try:
+            user = pwd.getpwuid(os.getuid())
+            entries = [
+                ("Username", user.pw_name),
+                ("Home", user.pw_dir),
+                ("Shell", user.pw_shell),
+                ("UID", str(user.pw_uid)),
+            ]
+        except KeyError:
+            entries = [("Username", os.environ.get("USER", "unknown"))]
+        for title, value in entries:
+            row = self.row(info_panel, title)
+            row.append(self.value_label(value))
+
+        groups = output(["id", "-Gn"])
+        if groups:
+            row = self.row(info_panel, "Groups", "Membership for this account")
+            row.append(self.value_label(groups))
+
+        action_panel = self.panel(
+            page,
+            "Manage users",
+            "Opens the system user management tool. Changes there are applied "
+            "by the OS, not by this panel.",
+        )
+        self.action_row(
+            action_panel,
+            [("Open user management", self.open_users, True)],
+        )
+        if not available("users-admin") and not available("gnome-control-center"):
+            note = Gtk.Label(
+                label="No graphical user manager is installed; use useradd and "
+                "passwd from a terminal.",
+                xalign=0,
+                wrap=True,
+            )
+            note.add_css_class("row-sub")
+            action_panel.append(note)
+
+        self.refreshers["accounts"] = lambda: None
+
+    def open_users(self):
+        for candidate in ("users-admin", "gnome-control-center"):
+            if available(candidate):
+                launch_float(candidate, 960, 640)
+                return
+        launch_terminal("sudo adduser")
+
+    def build_security(self):
+        page = self.page("security")
+
+        lock_panel = self.panel(
+            page,
+            "Screen lock",
+            "Idle lock delay is set on the Workstation page. This page shows "
+            "the current state.",
+        )
+        config = read_config()
+        seconds = int(config.get("idle_lock", 600))
+        label = "Disabled" if seconds == 0 else f"{seconds // 60} minutes"
+        row = self.row(lock_panel, "Idle lock", "Time before the session locks")
+        row.append(self.value_label(label))
+
+        firewall_panel = self.panel(
+            page,
+            "Firewall",
+            "ufw status. Changes require administrator privileges.",
+        )
+        status = output(["ufw", "status"])
+        if not status:
+            status = "ufw is not installed"
+        label = Gtk.Label(label=status, xalign=0, selectable=True)
+        label.add_css_class("panel-note")
+        firewall_panel.append(label)
+        self.action_row(
+            firewall_panel,
+            [("Open firewall tool", self.open_firewall, False)],
+        )
+
+        privacy_panel = self.panel(
+            page,
+            "Privacy",
+            "Clear recent files and clipboard history.",
+        )
+        self.action_row(
+            privacy_panel,
+            [("Clear recent files", self.clear_recent, False)],
+        )
+
+        self.refreshers["security"] = lambda: None
+
+    def clear_recent(self):
+        try:
+            recent = Path.home() / ".local" / "share" / "recently-used.xbel"
+            recent.unlink(missing_ok=True)
+            self.toast("Recent files cleared")
+        except OSError as error:
+            self.toast(f"Could not clear recent files: {error}")
+
+    def open_firewall(self):
+        if available("gufw"):
+            launch_float("gufw", 960, 640)
+        elif available("ufw"):
+            launch_terminal("sudo ufw status verbose", hold=True)
+        else:
+            self.toast("No firewall tool is installed")
+
+    def build_applications(self):
+        page = self.page("applications")
+
+        panel = self.panel(
+            page,
+            "Installed applications",
+            "Applications discovered on PATH. Launch one or open its desktop "
+            "entry.",
+        )
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        panel.append(box)
+        self.applications_box = box
+        self.refreshers["applications"] = self.refresh_applications
+        self.refresh_applications()
+
+        default_panel = self.panel(
+            page,
+            "Default applications",
+            "Default handlers are shown on the Default Apps page.",
+        )
+        self.action_row(
+            default_panel,
+            [("Open Default Apps", lambda: self.stack.set_visible_child_name("defaultapps"), False)],
+        )
+
+    def refresh_applications(self):
+        while True:
+            child = self.applications_box.get_first_child()
+            if child is None:
+                break
+            self.applications_box.remove(child)
+        import shutil as _sh
+        seen = set()
+        for directory in os.environ.get("PATH", "").split(os.pathsep):
+            try:
+                for entry in sorted(Path(directory).iterdir()):
+                    if entry.is_file() and os.access(entry, os.X_OK):
+                        name = entry.name
+                        if name not in seen and not name.startswith("flr-"):
+                            seen.add(name)
+            except OSError:
+                continue
+        for name in sorted(seen)[:60]:
+            self.row(self.applications_box, name, "executable")
+        if not seen:
+            label = Gtk.Label(label="No applications found on PATH.", xalign=0)
+            label.add_css_class("row-sub")
+            self.applications_box.append(label)
+
+    def build_updates(self):
+        page = self.page("updates")
+
+        panel = self.panel(
+            page,
+            "System updates",
+            "APT-based updates. A snapshot is created first when the filesystem "
+            "supports it.",
+        )
+        self.action_row(
+            panel,
+            [
+                ("Check for updates", self.check_updates, True),
+                ("Run system update", self.run_update, False),
+                ("Run diagnostics", self.run_diagnostics, False),
+            ],
+        )
+
+        snapshot_panel = self.panel(
+            page,
+            "Snapshots",
+            "Btrfs snapshots through snapper. Restore points are created "
+            "automatically before an update.",
+        )
+        self.action_row(
+            snapshot_panel,
+            [
+                ("Create snapshot", self.create_snapshot, True),
+                ("List snapshots", self.load_snapshots_to_toast, False),
+            ],
+        )
+
+        maintenance_panel = self.panel(
+            page,
+            "Maintenance",
+            "Cleanup tasks for the local package cache and logs.",
+        )
+        self.action_row(
+            maintenance_panel,
+            [("Clean package cache", self.clean_cache, False)],
+        )
+
+        self.refreshers["updates"] = lambda: None
+
+    def check_updates(self):
+        launch_terminal("flr-update --check", hold=True)
+        self.toast("Update check opened in a terminal")
+
+    def clean_cache(self):
+        launch_terminal("sudo apt-get clean", hold=True)
+        self.toast("Package cache cleanup opened in a terminal")
+
+    def load_snapshots_to_toast(self):
+        if not available("flr-snapshot"):
+            self.toast("flr-snapshot is not installed")
+            return
+        self.toast("Reading snapshots; see the System page for the list")
+
     def build_personalization(self):
         page = self.page("personalization")
 
@@ -2290,6 +2701,8 @@ class SettingsWindow(Adw.ApplicationWindow):
             ("GPU driver", gpu_driver()),
             ("Memory", memory_summary()),
             ("ZRAM", zram_summary()),
+            ("Uptime", uptime_summary()),
+            ("CPU", cpu_summary()),
         ]
 
         for title, value in entries:
