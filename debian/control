@@ -10,7 +10,10 @@ Package: fluorine-desktop
 Architecture: all
 Depends: hyprland, hypridle, hyprlock, waybar, kitty, fuzzel,
  sway-notification-center, swaybg, grim, slurp, wl-clipboard, cliphist,
- brightnessctl, brightness-udev, wireplumber, pipewire-alsa, jq, libnotify-bin,
+ clipman, brightnessctl, brightness-udev, wf-recorder, mesa-vulkan-drivers,
+ fonts-noto-cjk, fcitx5, fcitx5-frontend-all, fcitx5-config-qt,
+ fcitx5-chinese-addons, fcitx5-mozc, fcitx5-hangul,
+ wireplumber, pipewire-alsa, jq, libnotify-bin,
  network-manager, bluez, blueman, power-profiles-daemon, upower, kanshi,
  wdisplays, pulsemixer, pavucontrol, udisks2, qt6-wayland,
  xdg-desktop-portal-hyprland, xdg-desktop-portal-gtk,
@@ -23,7 +26,9 @@ Depends: hyprland, hypridle, hyprlock, waybar, kitty, fuzzel,
 Recommends: fluorine-artwork
 Description: FluorineOS AMOLED Hyprland desktop environment
  FluorineOS desktop configuration for Hyprland 0.55 and later, built on a
- pure AMOLED black base with a reactive lime accent.
+ pure AMOLED black base with a reactive lime accent. It includes a Wayland
+ screen recorder, CJK fonts and opt-in input methods, and persistent clipboard
+ selections alongside the image-aware clipboard history.
  .
  The package installs the native Lua compositor configuration, Waybar,
  Kitty, Fuzzel, and SwayNotificationCenter themes, the hypridle idle policy

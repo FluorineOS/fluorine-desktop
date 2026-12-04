@@ -1,3 +1,11 @@
+fluorine-desktop (0.18.11) trixie; urgency=medium
+
+  * Add CJK fonts and opt-in Fcitx5 engines, Wayland screen recording, and
+    clipboard selection persistence.
+  * Discover batteries dynamically and confirm closing non-empty Kitty windows.
+
+ -- gowthvm <gowthamgkofficial@gmail.com>  Fri, 04 Dec 2026 17:20:56 +0000
+
 fluorine-desktop (0.18.10) trixie; urgency=medium
 
   * Clear the default body opacity so notification content uses the full text

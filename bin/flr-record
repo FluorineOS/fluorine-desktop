@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly program="flr-record"
+readonly output_dir="${HOME}/Videos/Recordings"
+
+usage() {
+    printf 'Usage: %s [--full]\n\n' "${program}"
+    printf 'Record a selected Wayland region, or the full screen with --full.\n'
+    printf 'The MP4 is written to %s; press Ctrl+C in the Kitty window to stop.\n' "${output_dir}"
+}
+
+die() {
+    printf '%s: %s\n' "${program}" "$*" >&2
+    exit 1
+}
+
+mode="region"
+case "${1:-}" in
+    --full)
+        mode="full"
+        ;;
+    "")
+        ;;
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+[[ $# -le 1 ]] || die "expected at most one option"
+command -v wf-recorder >/dev/null 2>&1 || die "required tool not found: wf-recorder"
+
+args=()
+if [[ "${mode}" == "region" ]]; then
+    command -v slurp >/dev/null 2>&1 || die "required tool not found: slurp"
+    geometry=""
+    if ! geometry="$(slurp)"; then
+        die "region selection cancelled"
+    fi
+    [[ -n "${geometry}" ]] || die "region selection cancelled"
+    args+=(-g "${geometry}")
+fi
+
+mkdir -p "${output_dir}"
+timestamp="$(date +%Y%m%d-%H%M%S)"
+output="${output_dir}/fluorine-${timestamp}.mp4"
+args+=(-f "${output}")
+
+printf 'Recording to %s. Press Ctrl+C to stop.\n' "${output}"
+exec wf-recorder "${args[@]}"

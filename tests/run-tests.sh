@@ -1474,6 +1474,124 @@ test_desktop_configs_do_not_pin_os_version() {
     fi
 }
 
+test_flr_record_capture_modes() {
+    local dir output rc
+    dir=$(new_case record)
+
+    stub "${dir}/bin/slurp" <<'STUB'
+#!/usr/bin/env bash
+printf '10,20 640x480\n'
+STUB
+
+    stub "${dir}/bin/wf-recorder" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"${WF_RECORDER_ARGS:?}"
+STUB
+
+    output=$(
+        PATH="${dir}/bin:${PATH}" \
+            HOME="${dir}/home" \
+            WF_RECORDER_ARGS="${dir}/full.args" \
+            bash "${repo_root}/bin/flr-record" --full 2>&1
+    ) || rc=$?
+
+    if [[ "${rc:-0}" -ne 0 ]]; then
+        fail_test "flr-record full-screen mode" "exit ${rc}: ${output}"
+    elif grep -qx -- '-g' "${dir}/full.args"; then
+        fail_test "flr-record full-screen mode" "full-screen recording requested a region"
+    elif ! grep -Fq "${dir}/home/Videos/Recordings/fluorine-" "${dir}/full.args"; then
+        fail_test "flr-record full-screen mode" "the recording output path is missing"
+    else
+        pass_test "flr-record full-screen mode"
+    fi
+
+    rc=0
+    output=$(
+        PATH="${dir}/bin:${PATH}" \
+            HOME="${dir}/home" \
+            WF_RECORDER_ARGS="${dir}/region.args" \
+            bash "${repo_root}/bin/flr-record" 2>&1
+    ) || rc=$?
+
+    if [[ "${rc}" -ne 0 ]]; then
+        fail_test "flr-record region mode" "exit ${rc}: ${output}"
+    elif ! grep -Fqx '10,20 640x480' "${dir}/region.args"; then
+        fail_test "flr-record region mode" "the selected geometry was not passed to wf-recorder"
+    else
+        pass_test "flr-record region mode"
+    fi
+
+    stub "${dir}/bin/slurp" <<'STUB'
+#!/usr/bin/env bash
+exit 1
+STUB
+
+    rc=0
+    output=$(
+        PATH="${dir}/bin:${PATH}" \
+            HOME="${dir}/home" \
+            WF_RECORDER_ARGS="${dir}/cancel.args" \
+            bash "${repo_root}/bin/flr-record" 2>&1
+    ) || rc=$?
+
+    if [[ "${rc}" -ne 1 ]]; then
+        fail_test "flr-record cancelled region" "exit ${rc}, expected 1: ${output}"
+    elif [[ -e "${dir}/cancel.args" ]]; then
+        fail_test "flr-record cancelled region" "wf-recorder started after slurp was cancelled"
+    elif ! grep -Fq 'region selection cancelled' <<<"${output}"; then
+        fail_test "flr-record cancelled region" "the cancellation reason was not reported"
+    else
+        pass_test "flr-record cancelled region"
+    fi
+}
+
+test_desktop_feature_defaults() {
+    local hyprland kitty hyprlock control
+    hyprland="${repo_root}/skel/.config/hypr/hyprland.lua"
+    kitty="${repo_root}/skel/.config/kitty/kitty.conf"
+    hyprlock="${repo_root}/skel/.config/hypr/hyprlock.conf"
+    control="${repo_root}/bin/flr-control"
+
+    if grep -Fq 'enable-fcitx5' "${hyprland}" &&
+        grep -Fq 'fcitx5 -d' "${hyprland}" &&
+        grep -Fq 'GTK_IM_MODULE' "${hyprland}" &&
+        grep -Fq 'XMODIFIERS' "${hyprland}"; then
+        pass_test "Fcitx5 is opt-in and exports input-method variables"
+    else
+        fail_test "Fcitx5 opt-in" "the flag or required environment setup is missing"
+    fi
+
+    if grep -Fq 'clipman restore' "${hyprland}" &&
+        grep -Fq 'wl-paste -t text --watch clipman store' "${hyprland}" &&
+        grep -Fq 'wl-paste --watch cliphist store' "${hyprland}"; then
+        pass_test "clipboard text persists while cliphist retains image history"
+    else
+        fail_test "clipboard persistence" "clipman restore/store or cliphist watcher is missing"
+    fi
+
+    if grep -Eq '^confirm_os_window_close[[:space:]]+1$' "${kitty}"; then
+        pass_test "Kitty confirms closing non-empty windows"
+    else
+        fail_test "Kitty close confirmation" "confirm_os_window_close is not enabled"
+    fi
+
+    if grep -Fq '/BAT*/capacity' "${hyprlock}" &&
+        ! grep -Fq 'BAT0' "${hyprlock}" &&
+        grep -Fq 'upower' "${control}" &&
+        ! grep -Fq 'battery_BAT0' "${control}" &&
+        grep -Fq 'No battery' "${control}"; then
+        pass_test "battery displays discover devices and handle battery-free systems"
+    else
+        fail_test "battery discovery" "a fixed BAT0 path remains or no-battery state is missing"
+    fi
+
+    if grep -Fq 'flr-record' "${hyprland}"; then
+        pass_test "screen recording has a compositor shortcut"
+    else
+        fail_test "screen recording shortcut" "the session keybinding is missing"
+    fi
+}
+
 test_doctor_is_read_only() {
     local dir log files
     dir=$(new_case doctor-readonly)
@@ -1586,6 +1704,8 @@ test_python_helpers
 test_doctor_export_is_redacted
 test_doctor_reports_generated_os_version
 test_desktop_configs_do_not_pin_os_version
+test_flr_record_capture_modes
+test_desktop_feature_defaults
 test_doctor_is_read_only
 test_doctor_reports_failed_units
 test_doctor_refuses_overwrite

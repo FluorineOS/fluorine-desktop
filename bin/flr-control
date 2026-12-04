@@ -250,14 +250,22 @@ class ControlWindow(Adw.ApplicationWindow):
             bt_on = "Powered: yes" in bt_out
 
             # battery
-            bat_text = "Unknown"
+            bat_text = "Unavailable"
             if _UPOWER:
-                o, _ = run(_UPOWER, "-i", "/org/freedesktop/UPower/devices/battery_BAT0")
-                for line in o.splitlines():
-                    if "percentage:" in line:
-                        bat_text = line.split(":")[1].strip()
-                    if "state:" in line:
-                        bat_text = line.split(":")[1].strip() + " · " + bat_text
+                devices, _ = run(_UPOWER, "-e")
+                battery_devices = [
+                    line.strip()
+                    for line in devices.splitlines()
+                    if line.strip().rsplit("/", 1)[-1].startswith("battery_")
+                ]
+                bat_text = "No battery" if not battery_devices else "Unknown"
+                if battery_devices:
+                    o, _ = run(_UPOWER, "-i", battery_devices[0])
+                    for line in o.splitlines():
+                        if "percentage:" in line:
+                            bat_text = line.split(":")[1].strip()
+                        if "state:" in line:
+                            bat_text = line.split(":")[1].strip() + " · " + bat_text
 
             # power mode
             pm_out, _ = run(_POWERPROFILESCTL, "get") if _POWERPROFILESCTL else ("", 1)

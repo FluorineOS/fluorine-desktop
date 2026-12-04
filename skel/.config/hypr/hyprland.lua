@@ -177,6 +177,26 @@ hl.env("HYPRCURSOR_SIZE", "24")
 local home_dir = os.getenv("HOME") or ""
 hl.env("PATH", home_dir .. "/.local/bin:" .. (os.getenv("PATH") or "/usr/local/bin:/usr/bin:/bin"))
 
+local input_method_flag = (os.getenv("XDG_CONFIG_HOME") or (home_dir .. "/.config")) ..
+    "/fluorine/enable-fcitx5"
+local input_method_enabled = false
+local input_method_handle = io.open(input_method_flag, "r")
+if input_method_handle then
+    input_method_handle:close()
+    input_method_enabled = true
+    hl.env("GTK_IM_MODULE", "fcitx")
+    hl.env("QT_IM_MODULE", "fcitx")
+    hl.env("SDL_IM_MODULE", "fcitx")
+    hl.env("XMODIFIERS", "@im=fcitx")
+end
+
+local restore_clipboard_history = false
+local clipman_history = io.open(home_dir .. "/.local/share/clipman.json", "r")
+if clipman_history then
+    clipman_history:close()
+    restore_clipboard_history = true
+end
+
 ---------------
 ---- MONITORS --
 ---------------
@@ -362,6 +382,12 @@ hl.on("hyprland.start", function()
     -- writes, instead of loading the shipped one and being restarted a moment
     -- later.
     hl.exec_cmd("flr-config apply")
+    if input_method_enabled then
+        hl.exec_cmd("fcitx5 -d")
+    end
+    if restore_clipboard_history then
+        hl.exec_cmd("clipman restore")
+    end
     hl.exec_cmd("waybar")
     hl.exec_cmd("swaync")
     hl.exec_cmd("lxpolkit")
@@ -379,7 +405,9 @@ hl.on("hyprland.start", function()
     -- Apply the kanshi profile whenever outputs change, so docking an external
     -- monitor reconfigures the layout without manual hyprctl commands.
     hl.exec_cmd("kanshi")
-    -- Clipboard history: cliphist stores every text and image selection.
+    -- clipman persists text after its source exits; cliphist keeps the
+    -- searchable text and image history used by SUPER+C.
+    hl.exec_cmd("wl-paste -t text --watch clipman store")
     hl.exec_cmd("wl-paste --watch cliphist store")
     -- First interactive login shows the keybinding cheat sheet once.
     hl.exec_cmd("flr-onboard")
@@ -434,6 +462,8 @@ hl.bind("XF86KbdBrightnessDown", hl.dsp.exec_cmd(
 
 -- FluorineOS utilities
 hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd("flr-shot"))
+hl.bind(mainMod .. " + SHIFT + R",
+    hl.dsp.exec_cmd("kitty --title 'FluorineOS Screen Recorder' flr-record"))
 -- Cycle the display shader off, night, mono (color-accurate by default).
 hl.bind(mainMod .. " + SHIFT + N", hl.dsp.exec_cmd("flr-shader cycle"))
 -- Wallpaper picker across the shipped set and ~/Pictures/Wallpapers.
