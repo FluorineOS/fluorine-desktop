@@ -7,6 +7,6 @@ Exec=flr-audio
 Icon=multimedia-volume-control
 Terminal=false
 StartupNotify=true
-Categories=AudioVideo;Audio;Settings;
+Categories=AudioVideo;Audio;
 Keywords=audio;sound;volume;microphone;
 StartupWMClass=org.fluorineos.Audio

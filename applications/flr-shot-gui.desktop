@@ -7,6 +7,6 @@ Exec=flr-shot-gui
 Icon=applets-screenshooter
 Terminal=false
 StartupNotify=true
-Categories=Utility;Graphics;
+Categories=Graphics;
 Keywords=screenshot;capture;screen;image;
 StartupWMClass=org.fluorineos.Screenshot

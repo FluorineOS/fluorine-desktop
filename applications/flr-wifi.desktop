@@ -7,6 +7,6 @@ Exec=flr-wifi
 Icon=flr-network
 Terminal=false
 StartupNotify=true
-Categories=Network;Settings;
+Categories=Network;
 Keywords=wifi;wireless;network;internet;
 StartupWMClass=org.fluorineos.Wifi

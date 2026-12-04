@@ -88,7 +88,7 @@ note() {
 
 health_check() {
     # Collect system diagnostics and report status
-    local errors=0 warnings=0 info=0
+    local errors=0 warnings=0
     
     # Check Hyprland status
     if command -v hyprctl >/dev/null 2>&1; then
@@ -107,7 +107,8 @@ health_check() {
     fi
     
     # Check design system contracts
-    local ds_result=$(python3 .audit/repos/fluorine-desktop/tests/design-system-test.py 2>&1)
+    local ds_result
+    ds_result=$(python3 .audit/repos/fluorine-desktop/tests/design-system-test.py 2>&1)
     if echo "$ds_result" | grep -q "passed"; then
         note "[INFO] Design system contracts: OK"
     else
