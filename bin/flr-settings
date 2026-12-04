@@ -666,6 +666,11 @@ class SettingsWindow(Adw.ApplicationWindow):
         self.status_pill.set_visible(False)
         header.pack_end(self.status_pill)
 
+        self.search_entry = Gtk.SearchEntry(placeholder_text="Search settings")
+        self.search_entry.set_hexpand(False)
+        self.search_entry.connect("search-changed", self.on_search_changed)
+        header.pack_start(self.search_entry)
+
         self.split = Adw.NavigationSplitView()
         self.split.set_min_sidebar_width(210)
         self.split.set_max_sidebar_width(264)
@@ -838,6 +843,8 @@ class SettingsWindow(Adw.ApplicationWindow):
             ("notifications", "Notifications", "preferences-system-notifications-symbolic"),
             ("power", "Power", "flr-battery-symbolic"),
             ("system", "System", "flr-monitor-symbolic"),
+            ("personalization", "Personalization", "preferences-desktop-theme-symbolic"),
+            ("about", "About", "help-about-symbolic"),
         ]
 
         for name, title, icon_name in sections:
@@ -856,6 +863,18 @@ class SettingsWindow(Adw.ApplicationWindow):
 
         self.nav.connect("row-selected", self.on_section_selected)
         self.sidebar_pane.append(self.nav)
+
+    def on_search_changed(self, entry):
+        query = (entry.get_text() or "").strip().lower()
+        for row in self.nav:
+            label = None
+            for child in row:
+                if isinstance(child, Gtk.Box):
+                    for c in child:
+                        if isinstance(c, Gtk.Label):
+                            label = c.get_label()
+            visible = (not query) or (label and query in label.lower())
+            row.set_visible(visible)
 
     def on_section_selected(self, _listbox, row):
         if row is None:
@@ -878,6 +897,8 @@ class SettingsWindow(Adw.ApplicationWindow):
         self.build_notifications()
         self.build_power()
         self.build_system()
+        self.build_personalization()
+        self.build_about()
 
         self.nav.select_row(self.nav.get_row_at_index(0))
 
@@ -1931,6 +1952,92 @@ class SettingsWindow(Adw.ApplicationWindow):
         self.refreshers["system"] = self.refresh_system
         self.refresh_system()
         self.load_snapshots()
+
+    def build_personalization(self):
+        page = self.page("personalization")
+
+        theme_panel = self.panel(
+            page,
+            "Theme",
+            "Select a built-in Fluorine theme. Changes apply instantly across "
+            "the desktop, Waybar, notifications, and applications.",
+        )
+        theme_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        theme_box.add_css_class("row")
+        theme_box.append(Gtk.Label(label="Active theme", xalign=0))
+        self.theme_dropdown = Gtk.DropDown.new_from_strings(
+            ["fluorine", "obsidian", "graphite", "arctic", "aurora", "ember"]
+        )
+        self.theme_dropdown.set_valign(Gtk.Align.CENTER)
+        # read current
+        try:
+            import subprocess
+            out = subprocess.run(["flr-theme", "status"], capture_output=True, text=True)
+            current = (out.stdout or "").strip()
+            if current in ("fluorine", "obsidian", "graphite", "arctic", "aurora", "ember"):
+                self.theme_dropdown.set_selected(
+                    ["fluorine", "obsidian", "graphite", "arctic", "aurora", "ember"].index(current)
+                )
+        except Exception:
+            pass
+        self.theme_dropdown.connect(
+            "notify::selected",
+            lambda _c, _p: self.apply_theme(
+                ["fluorine", "obsidian", "graphite", "arctic", "aurora", "ember"][
+                    self.theme_dropdown.get_selected()
+                ]
+            ),
+        )
+        theme_box.append(self.theme_dropdown)
+        theme_panel.append(theme_box)
+
+        note = Gtk.Label(
+            label="Wallpaper, accent color, fonts, icons, cursor, panel and window "
+            "appearance are managed by the theme engine. Wallpaper selection "
+            "lives on the Appearance page; advanced customization is available "
+            "via flr-theme.",
+            xalign=0,
+            wrap=True,
+        )
+        note.add_css_class("panel-note")
+        theme_panel.append(note)
+
+        self.refreshers["personalization"] = lambda: None
+
+    def apply_theme(self, name):
+        import subprocess
+        try:
+            subprocess.run(["flr-theme", "set", name], check=False)
+            self.toast(f"Theme set to {name}")
+        except Exception as exc:
+            self.toast(f"Theme change failed: {exc}")
+
+    def build_about(self):
+        page = self.page("about")
+        panel = self.panel(page, "About FluorineOS", "System and desktop information.")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        panel.append(box)
+        entries = [
+            ("Distribution", os_release("PRETTY_NAME")),
+            ("Version", os_release("VERSION_ID")),
+            ("Debian base", os_release("VERSION_CODENAME")),
+            ("Desktop", desktop_version()),
+            ("Architecture", system_architecture()),
+            ("Kernel", os.uname().release),
+            ("Hostname", os.uname().nodename),
+        ]
+        for title, value in entries:
+            row = self.row(box, title)
+            row.append(self.value_label(value))
+        for title, url in (
+            ("Documentation", DOCUMENTATION_URL),
+            ("Report a problem", ISSUES_URL),
+        ):
+            row = self.row(box, title)
+            link = Gtk.Label(label=url, xalign=1, selectable=True)
+            link.add_css_class("value")
+            row.append(link)
+        self.refreshers["about"] = lambda: None
 
     def refresh_system(self):
         while True:
