@@ -23,11 +23,9 @@ second copy of the palette.
 | `/etc/skel/.config/swaync/style.css` | Notification center theme |
 | `/etc/skel/.config/kitty/kitty.conf` | Kitty terminal theme |
 | `/etc/skel/.config/fuzzel/fuzzel.ini` | Fuzzel launcher theme |
-| `/etc/skel/.config/swaync/style.css` | Notification center theme |
 | `/usr/bin/flr-*` | Desktop utilities for screenshots, diagnostics, settings, updates, snapshots, and system actions |
 | `/usr/share/applications/flr-*.desktop` | Desktop entries for application utilities |
 | `/etc/xdg/mimeapps.list` | Default application handlers |
-| `SOURCE_OF_TRUTH/DESIGN_SYSTEM.md` | Colour, type, icon, spacing, state and motion contracts |
 
 ## Install
 
@@ -69,10 +67,12 @@ FLUORINE_ARTWORK=../fluorine-artwork python3 tests/design-system-test.py
 ## Design system
 
 Every shell surface and bundled application follows
-[`SOURCE_OF_TRUTH/DESIGN_SYSTEM.md`](SOURCE_OF_TRUTH/DESIGN_SYSTEM.md): AMOLED
-black canvas, carbon surfaces, one lime accent reserved for state, square
-geometry, 1.5px hairlines, and an 11pt Space Grotesk UI scale. Read it before
-changing a panel, stylesheet, icon, or window rule.
+[the FluorineOS design system](https://github.com/FluorineOS/fluorine/blob/main/docs/DESIGN_SYSTEM.md):
+AMOLED black canvas, carbon surfaces, one lime accent reserved for state, square
+geometry, 1.5px hairlines, and an 11pt Space Grotesk UI scale. The colours come
+from `theme/tokens.css` in `fluorine-artwork`; the contracts are enforced by
+`tests/design-system-test.py`. Read it before changing a panel, stylesheet, icon,
+or window rule.
 
 ## License
 
