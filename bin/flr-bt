@@ -40,6 +40,36 @@ def btctl(*args, timeout=20):
         return "", 1
 
 
+def first_line(text):
+    """The first non-empty line of bluetoothctl output, for a status message."""
+    for line in (text or "").splitlines():
+        cleaned = line.strip()
+        if cleaned:
+            return cleaned
+    return "no detail from bluetoothctl"
+
+
+def parse_devices(text):
+    """Parse `bluetoothctl devices` output into (MAC, name) pairs.
+
+    Discovery and membership are separate questions: scanning lists every
+    device the controller knows about, and `devices Paired` filters the
+    paired ones, so the two lists have to be diffed rather than assumed.
+    """
+    devices = []
+    for line in (text or "").splitlines():
+        parts = line.strip().split(" ", 2)
+        if len(parts) >= 3 and parts[0] == "Device":
+            devices.append((parts[1], parts[2]))
+    return devices
+
+
+def unpaired_devices(all_text, paired_text):
+    """Discovered devices that are not paired yet."""
+    paired = {mac for mac, _ in parse_devices(paired_text)}
+    return [(mac, name) for mac, name in parse_devices(all_text) if mac not in paired]
+
+
 def install_tokens():
     provider = Gtk.CssProvider()
     for cand in (Path.home() / ".config" / "fluorine" / "tokens.css",
@@ -59,6 +89,9 @@ class BtWindow(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Bluetooth")
         self.set_default_size(460, 620)
+        self.scanning = False
+        self._power_busy = False
+        self._status_timeout = None
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
@@ -67,8 +100,13 @@ class BtWindow(Adw.ApplicationWindow):
 
         self.toggle_row = Adw.SwitchRow(title="Bluetooth", subtitle="Enable Bluetooth adapter")
         out, _ = btctl("show")
+        # An absent adapter is not a transient failure: the controls say so once
+        # instead of failing every scan and every power change.
+        self.has_adapter = "Controller" in out
         powered = "Powered: yes" in out
         self.toggle_row.set_active(powered)
+        if not self.has_adapter:
+            self.toggle_row.set_sensitive(False)
         self.toggle_row.connect("notify::active", self.on_toggle)
         tg = Adw.PreferencesGroup()
         tg.add(self.toggle_row)
@@ -85,35 +123,80 @@ class BtWindow(Adw.ApplicationWindow):
         self.avail_box.add_css_class("boxed-list")
         self.avail_group.add(self.avail_box)
 
-        scan_btn = Gtk.Button(label="Scan (10s)")
-        scan_btn.connect("clicked", lambda *_: self.scan())
-        scan_btn.set_halign(Gtk.Align.END)
-        scan_btn.add_css_class("suggested-action")
+        self.scan_btn = Gtk.Button(label="Scan (10s)")
+        self.scan_btn.connect("clicked", lambda *_: self.scan())
+        self.scan_btn.set_halign(Gtk.Align.END)
+        self.scan_btn.add_css_class("suggested-action")
+        self.scan_btn.set_tooltip_text("Discover nearby devices for ten seconds")
+
+        # A failed turn-on, a finished scan, or a pairing that BlueZ refused
+        # has to say so in the window: the list alone cannot report it.
+        self.status = Gtk.Label(label="", xalign=0, wrap=True)
+        self.status.add_css_class("dim-label")
+        self.status.set_visible(False)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         box.set_margin_top(12); box.set_margin_bottom(12)
         box.set_margin_start(12); box.set_margin_end(12)
-        box.append(tg); box.append(scan_btn)
+        box.append(tg); box.append(self.scan_btn); box.append(self.status)
         box.append(self.paired_group); box.append(self.avail_group)
 
         scroll = Gtk.ScrolledWindow(); scroll.set_child(box)
         toolbar.set_content(scroll); self.set_content(toolbar)
+        if not self.has_adapter:
+            self.scan_btn.set_sensitive(False)
+            self.show_status("No Bluetooth adapter found")
         self.refresh()
 
+    def show_status(self, message, milliseconds=None):
+        self.status.set_text(message)
+        self.status.set_visible(True)
+        if self._status_timeout:
+            GLib.source_remove(self._status_timeout)
+            self._status_timeout = None
+        if milliseconds:
+            self._status_timeout = GLib.timeout_add(milliseconds, self.clear_status)
+
+    def clear_status(self):
+        self._status_timeout = None
+        self.status.set_visible(False)
+        return False
+
     def on_toggle(self, row, _pspec):
+        if self._power_busy:
+            return
         state = "on" if row.get_active() else "off"
-        btctl("power", state)
-        GLib.timeout_add(500, lambda: (self.refresh(), False)[1])
+        self._power_busy = True
+        self.toggle_row.set_sensitive(False)
+        self.show_status(f"Turning Bluetooth {state}...")
+
+        def worker():
+            out, rc = btctl("power", state)
+            show, _ = btctl("show")
+            GLib.idle_add(self._power_done, "Powered: yes" in show, rc, out)
+
+        # bluetoothctl can block for its whole timeout, so it cannot run on
+        # the window's thread: the switch would freeze while it waits.
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _power_done(self, powered, rc, out):
+        self._power_busy = True
+        self.toggle_row.set_active(powered)
+        self._power_busy = False
+        self.toggle_row.set_sensitive(True)
+        if rc != 0:
+            self.show_status(f"Could not change Bluetooth power: {first_line(out)}")
+        else:
+            self.show_status("Bluetooth " + ("on" if powered else "off"), 4000)
+        self.refresh()
+        return False
 
     def refresh(self):
         def worker():
-            out, _ = btctl("devices")
-            paired = []
-            for line in out.splitlines():
-                # Device XX:XX Name
-                parts = line.strip().split(" ", 2)
-                if len(parts) >= 3 and parts[0] == "Device":
-                    paired.append((parts[1], parts[2]))
+            # `devices` also lists discovered-but-unpaired hardware, so the
+            # paired group asks for the paired filter explicitly.
+            out, _ = btctl("devices", "Paired")
+            paired = parse_devices(out)
             # connected check
             connected = set()
             for mac, _ in paired:
@@ -145,6 +228,20 @@ class BtWindow(Adw.ApplicationWindow):
             box.append(btn); box.append(rm)
             row.add_suffix(box)
             self.paired_box.append(row)
+        if not paired:
+            # An empty group with no explanation reads as a failed load.
+            if self.has_adapter:
+                row = Adw.ActionRow(
+                    title="No paired devices",
+                    subtitle="Scan for a device, then choose Pair.",
+                )
+            else:
+                row = Adw.ActionRow(
+                    title="No Bluetooth adapter",
+                    subtitle="Connect a radio, or check that the Bluetooth service runs.",
+                )
+            row.add_css_class("dim-label")
+            self.paired_box.append(row)
         return False
 
     def connect(self, mac):
@@ -174,6 +271,16 @@ class BtWindow(Adw.ApplicationWindow):
         threading.Thread(target=worker, daemon=True).start()
 
     def scan(self):
+        if not self.has_adapter:
+            self.show_status("No Bluetooth adapter found")
+            return
+        if self.scanning:
+            return
+        self.scanning = True
+        self.scan_btn.set_sensitive(False)
+        self.scan_btn.set_label("Scanning...")
+        self.show_status("Scanning for nearby devices (10 seconds)")
+
         def worker():
             btctl("scan", "on")
             # scan for 10s
@@ -181,13 +288,72 @@ class BtWindow(Adw.ApplicationWindow):
             time.sleep(10)
             btctl("scan", "off")
             out, _ = btctl("devices")
-            # newly discovered are in devices list too; show all not paired
-            GLib.idle_add(self.populate_scan, out)
+            paired, _ = btctl("devices", "Paired")
+            GLib.idle_add(self.populate_scan, out, paired)
         threading.Thread(target=worker, daemon=True).start()
 
-    def populate_scan(self, out):
-        # Re-run refresh to update paired; available list is best-effort
+    def populate_scan(self, all_text, paired_text, announce=True):
+        self.scanning = False
+        self.scan_btn.set_sensitive(True)
+        self.scan_btn.set_label("Scan (10s)")
+
+        while (child := self.avail_box.get_first_child()):
+            self.avail_box.remove(child)
+
+        found = unpaired_devices(all_text, paired_text)
+        if not found:
+            row = Adw.ActionRow(
+                title="No new devices found",
+                subtitle="Put the device in pairing mode, then scan again.",
+            )
+            row.add_css_class("dim-label")
+            self.avail_box.append(row)
+            if announce:
+                self.show_status("Scan finished: no new devices", 4000)
+        else:
+            for mac, name in found:
+                row = Adw.ActionRow(title=name, subtitle=mac)
+                pair = Gtk.Button(label="Pair")
+                pair.add_css_class("suggested-action")
+                pair.connect("clicked", lambda *_ , m=mac, r=row: self.pair(m, r))
+                row.add_suffix(pair)
+                self.avail_box.append(row)
+            if announce:
+                self.show_status(f"Scan finished: {len(found)} new device(s)", 4000)
         self.refresh()
+        return False
+
+    def reload_available(self):
+        def worker():
+            out, _ = btctl("devices")
+            paired, _ = btctl("devices", "Paired")
+            GLib.idle_add(self.populate_scan, out, paired, False)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def pair(self, mac, row):
+        widget = row.get_first_child()
+        while widget is not None:
+            if isinstance(widget, Gtk.Button):
+                widget.set_sensitive(False)
+                widget.set_label("Pairing...")
+            widget = widget.get_next_sibling()
+        self.show_status("Pairing...")
+
+        def worker():
+            out, rc = btctl("pair", mac)
+            ok = rc == 0 or "Pairing successful" in out or "AlreadyExists" in out
+            if ok:
+                btctl("connect", mac)
+            GLib.idle_add(self._pair_done, ok, out)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _pair_done(self, ok, out):
+        if ok:
+            self.show_status("Paired", 4000)
+        else:
+            self.show_status(f"Pairing failed: {first_line(out)}")
+        self.refresh()
+        self.reload_available()
         return False
 
 

@@ -518,27 +518,84 @@ def network_route():
 
 
 def apt_installed(package):
+    """One package, for the confirmation after an install."""
     result = run(["dpkg", "-s", package], timeout=5)
     return result is not None and result.returncode == 0
 
 
-def flatpak_installed(app_id):
+def apt_packages():
+    """Every installed package in one `dpkg-query` call.
+
+    One `dpkg` per catalogue row made the window wait for one process per
+    entry before it could appear. `dpkg-query -W` lists all of them once;
+    an entry whose status does not start with `ii` is not installed.
+    """
+    result = run(
+        ["dpkg-query", "-W", "-f=${binary:Package}\t${db:Status-Abbrev}\n"],
+        timeout=10,
+    )
+    if result is None or result.returncode != 0:
+        return None
+
+    packages = set()
+    for line in (result.stdout or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) != 2 or not parts[1].startswith("ii"):
+            continue
+        # An arch-qualified name (`kitty:amd64`) is the same package.
+        packages.add(parts[0].split(":", 1)[0])
+    return packages
+
+
+def flatpak_packages():
     text = output(["flatpak", "list", "--app", "--columns=application"])
-    for line in text.splitlines():
-        if line.strip() == app_id:
-            return True
-    return False
+    return {line.strip() for line in text.splitlines() if line.strip()}
 
 
-def box_installed(dist):
+def flatpak_installed(app_id):
+    return app_id in flatpak_packages()
+
+
+def box_distribution():
     state_root = Path(
         os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state"))
     )
     try:
         box_file = state_root / "fluorine" / "box"
-        return box_file.read_text(encoding="utf-8").strip() == f"fluorine-{dist}"
+        return box_file.read_text(encoding="utf-8").strip()
     except OSError:
-        return False
+        return ""
+
+
+def box_installed(dist):
+    return box_distribution() == f"fluorine-{dist}"
+
+
+def installed_snapshot():
+    """The installed set for every source, queried once per source."""
+    apt = apt_packages()
+    return {
+        "apt": apt,
+        "flatpak": flatpak_packages(),
+        "box": box_distribution(),
+    }
+
+
+def installed_from(snapshot, entry):
+    """Whether a catalogue entry is installed, from the snapshot."""
+    source = entry["source"]
+    if source == "apt":
+        apt = snapshot["apt"]
+        if apt is not None:
+            return entry["package"] in apt
+        # `dpkg-query` is missing: fall back to the per-package check rather
+        # than reporting an empty system.
+        return apt_installed(entry["package"])
+    if source == "flatpak":
+        return entry["package"] in snapshot["flatpak"]
+    if source == "flr-box":
+        return snapshot["box"] == f"fluorine-{entry['package']}"
+    return False
 
 
 class StoreWindow(Adw.ApplicationWindow):
@@ -572,9 +629,12 @@ class StoreWindow(Adw.ApplicationWindow):
         self.status_pill.set_visible(False)
         header.pack_end(self.status_pill)
 
+        # One query per source, not one per catalogue row: the window has to
+        # appear before the package state is known, not after it.
+        snapshot = installed_snapshot()
         for category in CATEGORIES:
             for entry in category["entries"]:
-                self.installed[entry["id"]] = self.is_installed(entry)
+                self.installed[entry["id"]] = installed_from(snapshot, entry)
 
         self.split = Adw.NavigationSplitView()
         self.split.set_min_sidebar_width(210)
@@ -749,6 +809,13 @@ class StoreWindow(Adw.ApplicationWindow):
         if entry.get("command"):
             launch_button = Gtk.Button(label="Launch")
             launch_button.set_cursor_from_name("pointer")
+            launch_button.set_tooltip_text(
+                f"Open {entry['title']}" if installed else
+                f"Install {entry['title']} first"
+            )
+            # A launch that can only fail is not an action: the button waits
+            # for the install, and _install_done enables it.
+            launch_button.set_sensitive(installed)
             launch_button.connect(
                 "clicked", lambda _button, target=entry: self.on_launch(target)
             )
@@ -827,6 +894,13 @@ class StoreWindow(Adw.ApplicationWindow):
         if returncode == 0:
             installed = self.is_installed(entry)
             self.installed[entry["id"]] = installed
+            launch = self.launch_buttons.get(entry["id"])
+            if launch is not None:
+                launch.set_sensitive(installed)
+                launch.set_tooltip_text(
+                    f"Open {entry['title']}" if installed
+                    else f"Install {entry['title']} first"
+                )
             if installed:
                 button.set_label("Installed")
                 button.remove_css_class("action")
@@ -844,14 +918,7 @@ class StoreWindow(Adw.ApplicationWindow):
         return False
 
     def is_installed(self, entry):
-        source = entry["source"]
-        if source == "apt":
-            return apt_installed(entry["package"])
-        if source == "flatpak":
-            return flatpak_installed(entry["package"])
-        if source == "flr-box":
-            return box_installed(entry["package"])
-        return False
+        return installed_from(installed_snapshot(), entry)
 
     def on_launch(self, entry):
         command = entry.get("command")

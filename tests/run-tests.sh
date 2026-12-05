@@ -611,6 +611,101 @@ assert store.flatpak_installed("com.spotify.Client") is True
 assert "--columns=application" in calls[0]
 assert store.flatpak_installed("org.example.Other") is False
 
+class Done:
+    def __init__(self, returncode, stderr="", stdout=""):
+        self.returncode = returncode
+        self.stderr = stderr
+        self.stdout = stdout
+
+
+snapshot_calls = []
+
+
+def snapshot_run(command, timeout=5):
+    snapshot_calls.append(command)
+    if command[0] == "dpkg-query":
+        return Done(0, stdout="kitty:amd64\tii \nfirefox-esr\tii \nobsidian\trc \n")
+    if command[0] == "dpkg":
+        return Done(0)
+    if command[0] == "flatpak":
+        return Done(command[1:2] == ["list"], stdout="com.spotify.Client\n")
+    return Done(0)
+
+
+def snapshot_output(command, timeout=5):
+    result = snapshot_run(command, timeout)
+    return "" if result is None else result.stdout
+
+
+store.run = snapshot_run
+store.output = snapshot_output
+snapshot = store.installed_snapshot()
+assert snapshot["apt"] == {"kitty", "firefox-esr"}, snapshot["apt"]
+assert snapshot["flatpak"] == {"com.spotify.Client"}, snapshot["flatpak"]
+assert store.installed_from(snapshot, {"source": "apt", "package": "kitty"}) is True, "apt row"
+assert store.installed_from(snapshot, {"source": "apt", "package": "obsidian"}) is False, "rc row"
+assert store.installed_from(
+    snapshot, {"source": "flatpak", "package": "com.spotify.Client"}
+) is True, "flatpak row"
+assert store.installed_from(
+    snapshot, {"source": "flatpak", "package": "org.example.Other"}
+) is False, "flatpak missing row"
+assert store.installed_from(snapshot, {"source": "flr-box", "package": "arch"}) is False, "box row"
+assert store.install_commands("apt", "kitty")[0][0] == "pkexec", "apt install"
+assert store.install_commands("flatpak", "com.spotify.Client")[-1] == [
+    "flatpak", "install", "-y", "flathub", "com.spotify.Client"
+], "flatpak install"
+assert store.install_commands("unknown", "x") == [], "unknown source"
+
+# The catalogue is resolved from the snapshot: no process per row.
+snapshot_calls.clear()
+for category in store.CATEGORIES:
+    for entry in category["entries"]:
+        store.installed_from(snapshot, entry)
+assert snapshot_calls == [], snapshot_calls
+store.installed_snapshot()
+assert [command[0] for command in snapshot_calls].count("dpkg-query") == 1, snapshot_calls
+assert len([command for command in snapshot_calls if command[0] == "flatpak"]) == 1, snapshot_calls
+
+# Without dpkg-query the per-package check answers instead of an empty system.
+
+def no_query_run(command, timeout=5):
+    if command[0] == "dpkg-query":
+        return None
+    if command[0] == "dpkg":
+        return Done(0 if command[-1] == "kitty" else 1)
+    return Done(0, stdout="")
+
+
+store.run = no_query_run
+fallback = store.installed_snapshot()
+assert fallback["apt"] is None, fallback
+assert store.installed_from(fallback, {"source": "apt", "package": "kitty"}) is True, "fallback"
+assert store.installed_from(fallback, {"source": "apt", "package": "vim"}) is False, "fallback miss"
+
+bt = load("flr_bt", root + "/bin/flr-bt")
+devices = (
+    "Controller 00:1A:7D:DA:71:13 fluorinedesk\n"
+    "Device AA:BB:CC:DD:EE:01 Headphones\n"
+    "Device AA:BB:CC:DD:EE:02 Keyboard With Spaces\n"
+    "Device AA:BB:CC:DD:EE:03 Mouse\n"
+)
+paired_text = "Device AA:BB:CC:DD:EE:01 Headphones\n"
+assert bt.parse_devices(devices) == [
+    ("AA:BB:CC:DD:EE:01", "Headphones"),
+    ("AA:BB:CC:DD:EE:02", "Keyboard With Spaces"),
+    ("AA:BB:CC:DD:EE:03", "Mouse"),
+], bt.parse_devices(devices)
+assert bt.unpaired_devices(devices, paired_text) == [
+    ("AA:BB:CC:DD:EE:02", "Keyboard With Spaces"),
+    ("AA:BB:CC:DD:EE:03", "Mouse"),
+], bt.unpaired_devices(devices, paired_text)
+assert bt.unpaired_devices(devices, devices) == []
+assert bt.first_line("\n\n  Pairing failed: no agent available\n") == (
+    "Pairing failed: no agent available"
+)
+assert bt.first_line("") == "no detail from bluetoothctl"
+
 sync = load("flr_sync", root + "/bin/flr-sync")
 assert {".config/kitty", ".config/fuzzel", ".config/swaync", ".config/kanshi", ".config/mimeapps.list"} <= {name for name, _ in sync.SOURCES}
 ok, lines = sync.restore_snapshot(confirmed=False)
@@ -717,7 +812,7 @@ PY
     if [ "${rc}" -ne 0 ]; then
         fail_test "Python helper checks" "exit ${rc}: ${output}"
     else
-        pass_test "flr-store detection and flr-sync confirmation"
+        pass_test "store detection, Bluetooth discovery and flr-sync confirmation"
     fi
 }
 
