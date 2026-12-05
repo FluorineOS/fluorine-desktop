@@ -94,6 +94,12 @@ main() {
         cycle)
             target="$(next_profile "${profile}")"
             if powerprofilesctl set "${target}" >/dev/null 2>&1; then
+                # Waybar's PWR module listens for this signal (signal 11 in the
+                # shipped waybar configuration). Polling it every ten seconds
+                # cost 8,640 process sets a day to learn what only this command
+                # changes; the module still re-reads on a slow timer as a
+                # safety net for a profile changed outside this command.
+                pkill -RTMIN+11 -x waybar 2>/dev/null || true
                 printf '%s\n' "$(format_label "${target}")"
             else
                 printf '%s: could not set the power profile to %s\n' \

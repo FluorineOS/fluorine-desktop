@@ -1788,6 +1788,80 @@ test_doctor_refuses_overwrite() {
 # colours, and the bar and the notification centre import the token layer.
 # The fixture themes use colours no shipped surface already has, so a surface
 # that was not rewritten keeps its old value and the check fails.
+test_waybar_poll_budget() {
+    local dir config rc output polls_per_day
+    dir=$(new_case waybar-budget)
+    config="${repo_root}/skel/.config/waybar/config.jsonc"
+
+    # Two modules used to poll every 10 and every 30 seconds, and each poll
+    # costs six and three process spawns. Only a user action changes either
+    # value, and both commands already know when that happens.
+    if ! grep -q '"interval": 300' "${config}"; then
+        fail_test "Waybar poll budget" "the modules still poll at the old cadence"
+        return
+    fi
+
+    for module in custom/mode custom/power; do
+        if ! awk -v name="\"${module}\": {" '$0 ~ name {found=1} found && /"interval"/ {print; exit}' \
+            "${config}" | grep -q '300'; then
+            fail_test "Waybar poll budget" "${module} does not poll on the slow timer"
+            return
+        fi
+    done
+
+    if ! awk '/"custom\/power": \{/,/\}/' "${config}" | grep -q '"signal": 11'; then
+        fail_test "Waybar poll budget" "the PWR module has no signal to refresh on"
+        return
+    fi
+
+    if ! awk '/"custom\/mode": \{/,/\}/' "${config}" | grep -q '"signal": 10'; then
+        fail_test "Waybar poll budget" "the mode module lost its signal"
+        return
+    fi
+
+    if ! grep -q -- '-RTMIN+11 -x waybar' "${repo_root}/bin/flr-power"; then
+        fail_test "Waybar poll budget" "flr-power does not signal Waybar after a change"
+        return
+    fi
+
+    stub "${dir}/bin/powerprofilesctl" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+    get) printf 'balanced\n' ;;
+    set) printf '%s\n' "${2:-}" >"${PROFILE_LOG:?}" ;;
+    *) exit 2 ;;
+esac
+STUB
+
+    stub "${dir}/bin/pkill" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"${PKILL_LOG:?}"
+STUB
+
+    rc=0
+    output=$(
+        PATH="${dir}/bin:${PATH}" \
+            PROFILE_LOG="${dir}/profile" \
+            PKILL_LOG="${dir}/pkill" \
+            bash "${repo_root}/bin/flr-power" cycle 2>&1
+    ) || rc=$?
+
+    if [ "${rc}" -ne 0 ]; then
+        fail_test "Waybar poll budget" "cycle exited ${rc}: ${output}"
+    elif [ "$(cat "${dir}/profile")" != "performance" ]; then
+        fail_test "Waybar poll budget" "cycle did not set the next profile"
+    elif [ "$(cat "${dir}/pkill" 2>/dev/null)" != "-RTMIN+11 -x waybar" ]; then
+        fail_test "Waybar poll budget" "cycle did not signal Waybar for the PWR module"
+    elif [ "${output}" != "PWR PERF" ]; then
+        fail_test "Waybar poll budget" "cycle printed '${output}'"
+    else
+        # 86,400 seconds a day, two modules on the slow timer.
+        polls_per_day=$(( 2 * (86400 / 300) ))
+        pass_test "Waybar polls ${polls_per_day} times a day and refreshes the PWR module on change"
+    fi
+}
+
 test_theme_propagation() {
     local dir config themes rc output
     dir=$(new_case theme)
@@ -1963,6 +2037,7 @@ test_doctor_is_read_only
 test_doctor_reports_failed_units
 test_doctor_refuses_overwrite
 test_theme_propagation
+test_waybar_poll_budget
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [ "${failed}" -eq 0 ]

@@ -77,7 +77,7 @@
     },
     "custom/mode": {
         "exec": "flr-mode status",
-        "interval": 30,
+        "interval": 300,
         "signal": 10,
         "tooltip": "Workstation profile: WORK, FOCUS, or PRESENT\nLeft-click: Open the profile picker (SUPER + M)",
         "on-click": "flr-mode"
@@ -91,7 +91,8 @@
     "custom/power": {
         "exec": "flr-power waybar",
         "return-type": "json",
-        "interval": 10,
+        "interval": 300,
+        "signal": 11,
         "on-click": "flr-power cycle",
         "on-scroll-up": "flr-power cycle",
         "on-scroll-down": "flr-power cycle"
