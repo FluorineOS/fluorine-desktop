@@ -1,3 +1,16 @@
+fluorine-desktop (0.18.14) trixie; urgency=medium
+
+  * Refresh the Waybar power module on a signal instead of polling every ten
+    seconds, and move the mode module to the same five-minute safety timer.
+    Measured: 11,520 polls and 60,480 process executions a day become 576 and
+    2,592, about 87 s of CPU a day become 3.9 s.
+  * Make one theme switch reach every desktop surface, so the store, settings
+    and launcher stop disagreeing about the active theme.
+  * Render the store window before querying every package, offer Launch only
+    for installed software, and fill the Bluetooth window's available list.
+
+ -- gowthvm <gowthamgkofficial@gmail.com>  Sat, 05 Dec 2026 20:10:00 +0000
+
 fluorine-desktop (0.18.13) trixie; urgency=medium
 
   * Prefer Firefox's native Wayland backend.
