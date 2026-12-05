@@ -10,9 +10,6 @@ readonly fluorine_config="${config_dir}/fluorine"
 readonly gtk3_tokens="${config_dir}/fluorine/tokens.css"
 readonly gtk4_tokens="${config_dir}/fluorine/tokens.css"
 readonly tokens_json="${config_dir}/fluorine/tokens.json"
-readonly hyprland_conf="${config_dir}/hypr/hyprland.lua"
-readonly waybar_style="${config_dir}/waybar/style.css"
-readonly swaync_style="${config_dir}/swaync/style.css"
 readonly default_theme="fluorine"
 
 usage() {
@@ -70,9 +67,199 @@ write_state() {
     printf '%s' "$1" >"${state_file}"
 }
 
-# Propagate token values into a simple key=value consumer. For Hyprland we
-# rewrite the border color line in hyprland.lua if present; otherwise rely on
-# the token file consumers. Keep changes minimal and idempotent.
+# Propagate one token set into the surfaces that read a literal colour:
+# Fuzzel, hyprlock, the Hyprland border, and the Qt palette. The Waybar and
+# SwayNC stylesheets import the token layer instead, so they only need the
+# import to be present.
+#
+# Every rewrite is key-based and idempotent: a user's font, padding, size,
+# position, or unrelated key survives a theme change, and applying the same
+# theme twice leaves the files unchanged.
+apply_theme_surfaces() {
+    local name=$1 dir=$2
+
+    command -v python3 >/dev/null 2>&1 || return 0
+
+    python3 - "${name}" "${dir}/tokens.json" "${config_dir}" <<'PY' || return 0
+import json
+import re
+import sys
+from pathlib import Path
+
+name, tokens_path, config_dir = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+colors = json.loads(Path(tokens_path).read_text(encoding="utf-8"))["color"]
+
+
+def hex6(role):
+    return colors[role].lstrip("#").lower()
+
+
+def rgba(role):
+    return "rgba(%sff)" % hex6(role)
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+# The bar and the notification centre import the shared token layer. The
+# import is relative to the stylesheet, so it works for any account and heals
+# a stylesheet that was installed before the token layer existed.
+for surface in ("waybar", "swaync"):
+    style = config_dir / surface / "style.css"
+    if not style.is_file():
+        continue
+    import_line = '@import url("../fluorine/tokens.css");'
+    lines = style.read_text(encoding="utf-8").splitlines()
+    if any("fluorine/tokens.css" in line for line in lines):
+        lines = [import_line if "fluorine/tokens.css" in line else line
+                 for line in lines]
+    else:
+        lines.insert(0, import_line)
+    write(style, "\n".join(lines) + "\n")
+
+
+# Fuzzel reads literal colours from [colors]. Only that section is changed,
+# so [main] and [border] keep the user's font, size, and width.
+fuzzel = config_dir / "fuzzel" / "fuzzel.ini"
+if fuzzel.is_file():
+    values = {
+        "background": hex6("carbon"),
+        "text": hex6("text"),
+        "match": hex6("accent"),
+        "selection": hex6("moss"),
+        "selection-text": hex6("text"),
+        "selection-match": hex6("accent"),
+        "border": hex6("hairline"),
+    }
+    out, section, seen = [], None, set()
+    for line in fuzzel.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if section == "colors":
+                out.extend("%s=#%sff" % (key, value)
+                           for key, value in values.items() if key not in seen)
+            section, seen = stripped[1:-1], set()
+            out.append(line)
+            continue
+        if section == "colors" and "=" in stripped and not stripped.startswith("#"):
+            key = stripped.split("=", 1)[0].strip()
+            if key in values:
+                out.append("%s=#%sff" % (key, values[key]))
+                seen.add(key)
+                continue
+        out.append(line)
+    if section == "colors":
+        out.extend("%s=#%sff" % (key, value)
+                   for key, value in values.items() if key not in seen)
+    write(fuzzel, "\n".join(out) + "\n")
+
+
+# hyprlock: the background, the input field, and the two labels are the only
+# coloured elements. The blocks are matched by name, so a user's size,
+# position, or font survives a theme change.
+hyprlock = config_dir / "hypr" / "hyprlock.conf"
+if hyprlock.is_file():
+    fields = {
+        "font_color": "text",
+        "inner_color": "carbon",
+        "outer_color": "hairline",
+        "check_color": "accent",
+        "fail_color": "error",
+        "capslock_color": "warning",
+    }
+    out, block, labels = [], None, 0
+    for line in hyprlock.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        opened = re.match(r"^([A-Za-z][A-Za-z0-9_-]*)\s*\{", stripped)
+        if opened:
+            block = opened.group(1)
+            if block == "label":
+                labels += 1
+            out.append(line)
+            continue
+        if block and stripped.startswith("}"):
+            block = None
+            out.append(line)
+            continue
+        role = None
+        if block == "background" and re.match(r"^color\s*=", stripped):
+            role = "canvas"
+        elif block == "input-field" and "=" in stripped:
+            role = fields.get(stripped.split("=", 1)[0].strip())
+        elif block == "label" and re.match(r"^color\s*=", stripped):
+            role = "text" if labels == 1 else "muted"
+        if role is not None:
+            line = re.sub(r"rgba\([0-9a-fA-F]{6,8}\)", rgba(role), line)
+        out.append(line)
+    write(hyprlock, "\n".join(out) + "\n")
+
+
+# The compositor keeps its border in the Lua configuration. The active border
+# follows the accent, the inactive border the hairline.
+hyprland = config_dir / "hypr" / "hyprland.lua"
+if hyprland.is_file():
+    text = hyprland.read_text(encoding="utf-8")
+    text = re.sub(
+        r'(active_border\s*=\s*\{\s*colors\s*=\s*\{\s*")rgba\([0-9a-fA-F]{6,8}\)',
+        lambda match: match.group(1) + rgba("accent"), text)
+    text = re.sub(
+        r'(inactive_border\s*=\s*")rgba\([0-9a-fA-F]{6,8}\)',
+        lambda match: match.group(1) + rgba("hairline"), text)
+    write(hyprland, text)
+
+
+# Qt applications read a QPalette colour scheme, so the roles are written in
+# QPalette order rather than reusing the GTK names. This reproduces the
+# palette fluorine-artwork ships for the default theme and extends it to the
+# other theme packs, so a Qt application follows a theme switch.
+ROLES = (
+    ("WindowText", "text"), ("Button", "carbon"), ("Light", "hairline"),
+    ("Midlight", "carbon"), ("Dark", "canvas"), ("Mid", "hairline"),
+    ("Text", "text"), ("BrightText", "error"), ("ButtonText", "text"),
+    ("Base", "canvas"), ("Window", "canvas"), ("Shadow", "canvas"),
+    ("Highlight", "moss"), ("HighlightedText", "text"), ("Link", "accent"),
+    ("LinkVisited", "accent"), ("AlternateBase", "carbon"),
+    ("NoRole", "canvas"), ("ToolTipBase", "carbon"),
+    ("ToolTipText", "text"), ("PlaceholderText", "muted"),
+)
+DISABLED_ROLES = {
+    "WindowText", "Text", "BrightText", "ButtonText", "HighlightedText",
+    "Link", "LinkVisited", "PlaceholderText",
+}
+
+scheme = config_dir / "fluorineos" / "qt" / (re.sub(r"[^A-Za-z0-9._-]", "_", name) + ".conf")
+lines = [
+    "[ColorScheme]",
+    "; FluorineOS %s palette for qt5ct and qt6ct." % name,
+    "; Generated by flr-theme from tokens.json; edits are overwritten.",
+    "",
+    "active_colors=" + ", ".join("#ff" + hex6(role) for _, role in ROLES),
+    "inactive_colors=" + ", ".join("#ff" + hex6(role) for _, role in ROLES),
+    "disabled_colors=" + ", ".join(
+        "#ff" + hex6("muted" if key in DISABLED_ROLES else role)
+        for key, role in ROLES),
+]
+write(scheme, "\n".join(lines) + "\n")
+
+for tool in ("qt5ct", "qt6ct"):
+    settings = config_dir / tool / (tool + ".conf")
+    if not settings.is_file():
+        continue
+    text = settings.read_text(encoding="utf-8")
+    text = re.sub(r"(?m)^color_scheme_path=.*$",
+                  "color_scheme_path=" + str(scheme), text)
+    write(settings, text)
+PY
+}
+
+# Apply one theme. The token layer is copied for GTK and Qt, and
+# apply_theme_surfaces rewrites the surfaces that read a literal colour
+# (Fuzzel, hyprlock, the Hyprland border) and the Qt palette. Every change is
+# key-based and idempotent, so a user's own settings survive.
 apply_tokens() {
     local name=$1
     local dir
@@ -85,16 +272,6 @@ apply_tokens() {
     cp "${dir}/tokens.css" "${gtk4_tokens}"
     cp "${dir}/tokens.json" "${tokens_json}"
 
-    # Waybar: ensure style.css imports the shared tokens (idempotent).
-    if [ -f "${waybar_style}" ]; then
-        grep -q 'fluorine/tokens.css' "${waybar_style}" 2>/dev/null || \
-            sed -i '1i @import url("file:///home/PLACEHOLDER/.config/fluorine/tokens.css");' "${waybar_style}" 2>/dev/null || true
-    fi
-
-    # SwayNC: same import guard.
-    if [ -f "${swaync_style}" ]; then
-        grep -q 'fluorine/tokens.css' "${swaync_style}" 2>/dev/null || true
-    fi
 
     # Kitty: rewrite the colour lines in place so font and padding settings the
     # user may have changed are preserved. Missing keys are appended.
@@ -163,24 +340,10 @@ except OSError:
 PY
     fi
 
-    # Hyprland border color: replace the active border rgba if a marker exists.
-    if [ -f "${hyprland_conf}" ]; then
-        accent=$(python3 - 2>/dev/null <<PY || true
-import json,sys
-try:
-    d=json.load(open("${dir}/tokens.json"))
-    print(d["color"]["accent"].lstrip("#"))
-except Exception:
-    pass
-PY
-)
-        if [ -n "${accent}" ]; then
-            # Best-effort: update col.active_border if present.
-            if grep -q 'col.active_border' "${hyprland_conf}"; then
-                sed -i -E "s/(col\.active_border\s*=\s*rgba\()[0-9a-fA-F]+/\1${accent}/" "${hyprland_conf}" 2>/dev/null || true
-            fi
-        fi
-    fi
+    # Every surface that reads a literal colour instead of the token layer is
+    # rewritten here: Fuzzel, hyprlock, the Hyprland border, the Qt palette,
+    # and the Waybar and SwayNC token imports.
+    apply_theme_surfaces "${name}" "${dir}"
 
     # Reload live consumers if running.
     if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then

@@ -229,5 +229,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-EOF
-chmod +x .audit/repos/fluorine-desktop/bin/flr-wifi

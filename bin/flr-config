@@ -106,14 +106,24 @@ health_check() {
         note "[ERROR] Fluorine configuration file missing"
     fi
     
-    # Check design system contracts
-    local ds_result
-    ds_result=$(python3 .audit/repos/fluorine-desktop/tests/design-system-test.py 2>&1)
-    if echo "$ds_result" | grep -q "passed"; then
-        note "[INFO] Design system contracts: OK"
+    # Check design system contracts. The suite is a source-tree artefact that
+    # fluorine-desktop does not install, so a development checkout points at it
+    # with FLR_DESIGN_TEST and an installed system reports that the suite is
+    # absent instead of claiming a failure that never ran.
+    local ds_test ds_result
+    ds_test="${FLR_DESIGN_TEST:-$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../share/fluorineos/tests/design-system-test.py}"
+    if [ ! -f "${ds_test}" ]; then
+        note "[INFO] Design system contracts: suite not installed; not checked"
+    elif ! command -v python3 >/dev/null 2>&1; then
+        note "[INFO] Design system contracts: python3 is missing; not checked"
     else
-        errors=$((errors + 1))
-        note "[ERROR] Design system contracts: FAILED"
+        ds_result=$(python3 "${ds_test}" 2>&1)
+        if echo "$ds_result" | grep -q "passed"; then
+            note "[INFO] Design system contracts: OK"
+        else
+            errors=$((errors + 1))
+            note "[ERROR] Design system contracts: FAILED"
+        fi
     fi
     
     # Summary

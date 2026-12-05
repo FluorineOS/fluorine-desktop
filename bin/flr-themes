@@ -21,10 +21,11 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, GLib, Gtk
 
+# The packaged theme packs and the per-user ones. Nothing else belongs here: a
+# checkout path from a development machine is not part of the image.
 THEME_ROOTS = [
     Path("/usr/share/fluorineos/themes"),
     Path.home() / ".local/share/fluorineos/themes",
-    Path("/mnt/c/Users/gowth/.freebuff/worktrees/208f9088/FluorineOS/.audit/repos/fluorine-artwork/theme/themes"),
 ]
 
 
@@ -291,4 +292,3 @@ def main(argv):
 
 if __name__ == "__main__":
     raise SystemExit(main(__import__("sys").argv))
-EOF

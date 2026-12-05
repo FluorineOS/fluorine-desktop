@@ -1688,6 +1688,158 @@ test_doctor_refuses_overwrite() {
     fi
 }
 
+# A theme switch has to reach every surface, not only GTK and the terminal.
+# Fuzzel, hyprlock, the Hyprland border, and the Qt palette read literal
+# colours, and the bar and the notification centre import the token layer.
+# The fixture themes use colours no shipped surface already has, so a surface
+# that was not rewritten keeps its old value and the check fails.
+test_theme_propagation() {
+    local dir config themes rc output
+    dir=$(new_case theme)
+    config="${dir}/config"
+    themes="${dir}/home/.local/share/fluorineos/themes"
+
+    mkdir -p "${themes}/fixture" "${themes}/second"
+    printf '{"version":1}\n' >"${themes}/fixture/meta.json"
+    printf '{"version":1}\n' >"${themes}/second/meta.json"
+    cat >"${themes}/fixture/tokens.json" <<'JSON'
+{
+  "version": 1,
+  "color": {
+    "canvas": "#101010",
+    "carbon": "#202020",
+    "hairline": "#303030",
+    "accent": "#aabbcc",
+    "accent_ink": "#000000",
+    "moss": "#404040",
+    "text": "#d0d0d0",
+    "muted": "#909090",
+    "success": "#3fb950",
+    "warning": "#d29922",
+    "error": "#f85149"
+  }
+}
+JSON
+    cat >"${themes}/second/tokens.json" <<'JSON'
+{
+  "version": 1,
+  "color": {
+    "canvas": "#050505",
+    "carbon": "#151515",
+    "hairline": "#252525",
+    "accent": "#33cc99",
+    "accent_ink": "#000000",
+    "moss": "#223322",
+    "text": "#cccccc",
+    "muted": "#808080",
+    "success": "#3fb950",
+    "warning": "#d29922",
+    "error": "#f85149"
+  }
+}
+JSON
+    printf '@define-color flr_canvas #101010;\n' >"${themes}/fixture/tokens.css"
+    printf '@define-color flr_canvas #050505;\n' >"${themes}/second/tokens.css"
+
+    mkdir -p "${config}"
+    cp -a "${repo_root}/skel/.config/." "${config}/"
+
+    # fluorine-artwork installs the Qt palette settings, so the fixture writes
+    # the shipped two keys itself rather than depending on that checkout.
+    mkdir -p "${config}/qt6ct"
+    cat >"${config}/qt6ct/qt6ct.conf" <<'INI'
+[Appearance]
+color_scheme_path=/usr/share/fluorineos/qt/colors/fluorine.conf
+style=Fusion
+INI
+
+    rc=0
+    output=$(HOME="${dir}/home" XDG_CONFIG_HOME="${config}" \
+        XDG_STATE_HOME="${dir}/state" \
+        bash "${repo_root}/bin/flr-theme" set fixture 2>&1) || rc=$?
+
+    if [ "${rc}" -ne 0 ]; then
+        fail_test "theme propagation" "exit ${rc}: ${output}"
+        return
+    fi
+
+    if ! grep -q 'flr_canvas #101010' "${config}/fluorine/tokens.css"; then
+        fail_test "theme propagation" "the GTK token layer was not replaced"
+    elif [[ "$(head -n 1 "${config}/waybar/style.css")" != '@import url("../fluorine/tokens.css");' ]]; then
+        fail_test "theme propagation" "the Waybar stylesheet lost its token import"
+    elif [[ "$(head -n 1 "${config}/swaync/style.css")" != '@import url("../fluorine/tokens.css");' ]]; then
+        fail_test "theme propagation" "the SwayNC stylesheet lost its token import"
+    elif ! grep -q '^background=#202020ff$' "${config}/fuzzel/fuzzel.ini"; then
+        fail_test "theme propagation" "Fuzzel kept the old background"
+    elif ! grep -q '^border=#303030ff$' "${config}/fuzzel/fuzzel.ini"; then
+        fail_test "theme propagation" "Fuzzel kept the old border"
+    elif ! grep -q '^line-height=24$' "${config}/fuzzel/fuzzel.ini"; then
+        fail_test "theme propagation" "Fuzzel lost the shipped line height"
+    elif ! grep -q 'inner_color = rgba(202020ff)' "${config}/hypr/hyprlock.conf"; then
+        fail_test "theme propagation" "hyprlock kept the old input colour"
+    elif ! grep -q 'check_color = rgba(aabbccff)' "${config}/hypr/hyprlock.conf"; then
+        fail_test "theme propagation" "hyprlock kept the old check colour"
+    elif ! grep -q '^    color = rgba(101010ff)$' "${config}/hypr/hyprlock.conf"; then
+        fail_test "theme propagation" "hyprlock lost the canvas background"
+    elif ! grep -q 'active_border   = { colors = { "rgba(aabbccff)" } }' \
+        "${config}/hypr/hyprland.lua"; then
+        fail_test "theme propagation" "the compositor border kept the old accent"
+    elif ! grep -qx 'background #101010' "${config}/kitty/kitty.conf"; then
+        fail_test "theme propagation" "Kitty kept the old background"
+    elif [ ! -f "${config}/fluorineos/qt/fixture.conf" ]; then
+        fail_test "theme propagation" "no Qt colour scheme was generated"
+    elif ! grep -q '^active_colors=#ffd0d0d0, #ff202020, #ff303030,' \
+        "${config}/fluorineos/qt/fixture.conf"; then
+        fail_test "theme propagation" "the Qt palette roles are in the wrong order"
+    elif ! grep -q ', #ff404040, #ffd0d0d0, #ffaabbcc, #ffaabbcc,' \
+        "${config}/fluorineos/qt/fixture.conf"; then
+        fail_test "theme propagation" "the Qt highlight and link roles are wrong"
+    elif ! grep -q '^disabled_colors=#ff909090, #ff202020,' \
+        "${config}/fluorineos/qt/fixture.conf"; then
+        fail_test "theme propagation" "the disabled Qt roles are not muted"
+    elif ! grep -q "^color_scheme_path=${config}/fluorineos/qt/fixture.conf$" \
+        "${config}/qt6ct/qt6ct.conf"; then
+        fail_test "theme propagation" "qt6ct does not point at the generated scheme"
+    elif ! grep -q '^style=Fusion$' "${config}/qt6ct/qt6ct.conf"; then
+        fail_test "theme propagation" "qt6ct lost the user's style setting"
+    else
+        pass_test "a theme reaches GTK, Waybar, SwayNC, Fuzzel, hyprlock, Hyprland, Kitty and Qt"
+    fi
+
+    # Applying the same theme again must not grow the files.
+    HOME="${dir}/home" XDG_CONFIG_HOME="${config}" \
+        XDG_STATE_HOME="${dir}/state" \
+        bash "${repo_root}/bin/flr-theme" set fixture >/dev/null 2>&1 || true
+
+    # A second theme must replace every value the first one wrote.
+    HOME="${dir}/home" XDG_CONFIG_HOME="${config}" \
+        XDG_STATE_HOME="${dir}/state" \
+        bash "${repo_root}/bin/flr-theme" set second >/dev/null 2>&1 || true
+
+    if [ "$(grep -c 'fluorine/tokens.css' "${config}/waybar/style.css")" -ne 1 ]; then
+        fail_test "theme propagation idempotency" "the Waybar import was duplicated"
+    elif [ "$(grep -c '^background=' "${config}/fuzzel/fuzzel.ini")" -ne 1 ]; then
+        fail_test "theme propagation idempotency" "Fuzzel gained a second background key"
+    elif ! grep -q '^background=#151515ff$' "${config}/fuzzel/fuzzel.ini"; then
+        fail_test "theme propagation switch" "Fuzzel kept the first theme's background"
+    elif ! grep -q '^    color = rgba(050505ff)$' "${config}/hypr/hyprlock.conf"; then
+        fail_test "theme propagation switch" "hyprlock kept the first theme's canvas"
+    elif ! grep -qx 'background #050505' "${config}/kitty/kitty.conf"; then
+        fail_test "theme propagation switch" "Kitty kept the first theme's background"
+    else
+        pass_test "a second theme replaces every surface and stays idempotent"
+    fi
+
+    # A shipped utility must not name a workstation path, a placeholder, or a
+    # development checkout: this is what made Fuzzel depend on one machine.
+    if grep -rqE --exclude-dir=__pycache__ 'PLACEHOLDER|freebuff|worktrees|/mnt/c/' \
+        "${repo_root}/bin"; then
+        fail_test "theme utilities" "a shipped utility names a development path or placeholder"
+    else
+        pass_test "the shipped theme utilities name no development path"
+    fi
+}
+
 test_osd_keyboard_backlight
 test_ctl_help_without_fuzzel
 test_ctl_application_launch
@@ -1715,6 +1867,7 @@ test_desktop_feature_defaults
 test_doctor_is_read_only
 test_doctor_reports_failed_units
 test_doctor_refuses_overwrite
+test_theme_propagation
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [ "${failed}" -eq 0 ]
